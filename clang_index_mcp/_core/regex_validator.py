@@ -6,20 +6,18 @@ Detects catastrophic backtracking patterns that could cause exponential time com
 """
 
 import re
-from typing import Optional, Tuple
+from typing import ClassVar
 
 
 class RegexValidationError(Exception):
     """Raised when a regex pattern is deemed unsafe."""
-
-    pass
 
 
 class RegexValidator:
     """Validates regex patterns for ReDoS vulnerabilities."""
 
     # Dangerous patterns that can cause catastrophic backtracking
-    DANGEROUS_PATTERNS = [
+    DANGEROUS_PATTERNS: ClassVar[list[tuple[str, str]]] = [
         # Nested quantifiers: (a+)+, (a*)+, (a+)*, (a*)*
         (r"\([^()]*[\+\*]\)[\+\*]", "Nested quantifiers can cause exponential backtracking"),
         # Overlapping alternation: (a|a)*, (ab|a)*
@@ -76,7 +74,7 @@ class RegexValidator:
         return score
 
     @classmethod
-    def validate(cls, pattern: str, max_length: int = 1000) -> Tuple[bool, Optional[str]]:
+    def validate(cls, pattern: str, max_length: int = 1000) -> tuple[bool, str | None]:
         """
         Validate a regex pattern for safety.
 
@@ -108,7 +106,7 @@ class RegexValidator:
         try:
             re.compile(pattern)
         except re.error as e:
-            return False, f"Invalid regex pattern: {str(e)}"
+            return False, f"Invalid regex pattern: {e!s}"
 
         return True, None
 

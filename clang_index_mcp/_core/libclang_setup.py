@@ -44,6 +44,7 @@ def _configure_from_xcrun() -> bool:
     try:
         result = subprocess.run(
             ["xcrun", "--find", "clang"],
+            check=False,
             capture_output=True,
             text=True,
             timeout=5,

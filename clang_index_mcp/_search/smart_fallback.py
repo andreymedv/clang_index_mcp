@@ -15,7 +15,10 @@ Performance: Only called when results are empty. Uses O(1) index lookups, not fu
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .._symbols.symbol_index_store import SymbolIndexStore
 
 
 @dataclass
@@ -25,7 +28,7 @@ class FallbackResult:
     reason: str  # e.g. "signature_detected", "regex_hint", "qualified_fallback"
     searched_for: str  # Original pattern
     hint: str  # Human-readable explanation
-    alternatives: list[dict[str, Any]] = field(default_factory=list)  # Max 10
+    alternatives: list[dict[str, Any]] = field(default_factory=lambda: [])  # Max 10
     suggested_pattern: str | None = None  # Corrected pattern to try
 
     def to_metadata(self) -> dict[str, Any]:
@@ -181,7 +184,7 @@ def _index_lookup_simple(
             if key.lower() == name_lower:
                 candidates = infos
                 break
-    results = []
+    results: list[dict[str, Any]] = []
     for info in candidates[:max_results]:
         results.append(
             {
@@ -209,9 +212,9 @@ def _sample_regex_matches(
     except re.error:
         return []
 
-    results = []
+    results: list[dict[str, Any]] = []
     checked = 0
-    for name, infos in index.items():
+    for infos in index.values():
         if checked >= max_sample:
             break
         for info in infos:
@@ -250,7 +253,7 @@ class SmartFallback:
         file_name: str | None = None,
         namespace: str | None = None,
         class_name: str | None = None,
-        symbol_store=None,
+        symbol_store: SymbolIndexStore | None = None,
     ) -> FallbackResult | None:
         """Run fallback cascade and return first useful suggestion.
 
@@ -514,7 +517,7 @@ class SmartFallback:
     ) -> FallbackResult | None:
         """Detect file_name filter with wrong case."""
         file_name_lower = file_name.lower()
-        matching_files = []
+        matching_files: list[str] = []
         for indexed_file in file_index:
             indexed_basename = Path(indexed_file).name
             if indexed_basename.lower() == file_name_lower and indexed_basename != file_name:
