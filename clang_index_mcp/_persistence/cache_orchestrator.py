@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 class FileCacheData(TypedDict):
     """Cached per-file parse result loaded from the file cache."""
 
-    symbols: list[SymbolInfo]
+    symbols: "list[SymbolInfo]"
     success: bool
     error_message: str | None
     retry_count: int
@@ -287,7 +287,7 @@ class CacheOrchestrator:
     def save_file_cache(
         self,
         file_path: str,
-        symbols: list[SymbolInfo],
+        symbols: "list[SymbolInfo]",
         file_hash: str,
         compile_args_hash: str | None = None,
         success: bool = True,

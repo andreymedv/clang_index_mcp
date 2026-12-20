@@ -292,7 +292,7 @@ class SmartFallback:
         file_name: str | None = None,
         namespace: str | None = None,
         class_name: str | None = None,
-        symbol_store: SymbolIndexStore | None = None,
+        symbol_store: "SymbolIndexStore | None" = None,
     ) -> FallbackResult | None:
         """Run fallback cascade and return first useful suggestion.
 

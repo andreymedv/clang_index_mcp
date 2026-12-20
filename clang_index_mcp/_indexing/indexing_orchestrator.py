@@ -32,14 +32,14 @@ class _TaskSubmitter(Protocol):
 
     def submit_indexing_tasks(
         self, executor: "Executor", files: list[str], force: bool, include_dependencies: bool
-    ) -> dict[Future[WorkerResult], str]: ...
+    ) -> "dict[Future[WorkerResult], str]": ...
 
 
 class _WorkerResultMerger(Protocol):
     """Surface of WorkerResultMerger used for a full project indexing run."""
 
     def get_worker_result(
-        self, future: Future[WorkerResult], file_path: str
+        self, future: "Future[WorkerResult]", file_path: str
     ) -> tuple[bool, bool]: ...
 
     def flush_cache_writes(self) -> None: ...
