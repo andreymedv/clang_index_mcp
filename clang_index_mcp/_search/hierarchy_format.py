@@ -7,11 +7,27 @@ Provides alternative output formats for class hierarchy data:
 - cpp_with_meta: C++ pseudocode with comment metadata
 """
 
-from typing import Any
+from typing import TypedDict, cast
+
+from .._core.type_aliases import JsonValue
+
+
+class HierarchyClassInfo(TypedDict, total=False):
+    kind: str
+    base_classes: list[str]
+    is_project: bool
+    is_unresolved: bool
+    is_dependent_type: bool
+
+
+class HierarchyData(TypedDict, total=False):
+    queried_class: str
+    classes: dict[str, HierarchyClassInfo]
+    truncated: bool
 
 
 def convert_hierarchy_format(
-    hierarchy: dict[str, Any],
+    hierarchy: dict[str, JsonValue],
     output_format: str,
 ) -> str:
     """Convert hierarchy data to specified output format.
@@ -43,7 +59,7 @@ def convert_hierarchy_format(
     return json.dumps(hierarchy, indent=2)
 
 
-def _format_compact_json(hierarchy: dict[str, Any]) -> str:
+def _format_compact_json(hierarchy: dict[str, JsonValue]) -> str:
     """Format hierarchy as compact JSON with abbreviated keys."""
     import json
 
@@ -69,7 +85,7 @@ def _format_compact_json(hierarchy: dict[str, Any]) -> str:
         "completeness_note": "note",
     }
 
-    def abbreviate(obj: Any) -> Any:
+    def abbreviate(obj: JsonValue) -> JsonValue:
         if isinstance(obj, dict):
             return {key_map.get(k, k): abbreviate(v) for k, v in obj.items()}
         elif isinstance(obj, list):
@@ -81,7 +97,7 @@ def _format_compact_json(hierarchy: dict[str, Any]) -> str:
 
 
 def _build_topological_graph(
-    classes: dict[str, Any],
+    classes: dict[str, HierarchyClassInfo],
 ) -> tuple[dict[str, int], dict[str, list[str]]]:
     """Build a dependency graph for topological sorting."""
     in_degree: dict[str, int] = dict.fromkeys(classes, 0)
@@ -97,7 +113,7 @@ def _build_topological_graph(
 
 
 def _topological_sort(
-    classes: dict[str, Any],
+    classes: dict[str, HierarchyClassInfo],
     in_degree: dict[str, int],
     dependents: dict[str, list[str]],
 ) -> list[str]:
@@ -123,7 +139,7 @@ def _topological_sort(
     return sorted_names
 
 
-def _find_unresolved_bases(classes: dict[str, Any]) -> set[str]:
+def _find_unresolved_bases(classes: dict[str, HierarchyClassInfo]) -> set[str]:
     """Find bases that are not in the classes dict (external/unresolved)."""
     unresolved_bases: set[str] = set()
     for _name, info in classes.items():
@@ -134,7 +150,7 @@ def _find_unresolved_bases(classes: dict[str, Any]) -> set[str]:
 
 
 def _generate_cpp_lines(
-    classes: dict[str, Any],
+    classes: dict[str, HierarchyClassInfo],
     sorted_names: list[str],
     unresolved_bases: set[str],
     queried_class: str,
@@ -179,15 +195,16 @@ def _generate_cpp_lines(
     return lines
 
 
-def _format_cpp_pseudocode(hierarchy: dict[str, Any], include_meta: bool = False) -> str:
+def _format_cpp_pseudocode(hierarchy: dict[str, JsonValue], include_meta: bool = False) -> str:
     """Format hierarchy as C++ pseudocode.
 
     Outputs classes in topological order (bases before derived) with
     inheritance relationships shown via C++ syntax.
     """
-    classes = hierarchy.get("classes", {})
-    queried_class = hierarchy.get("queried_class", "Unknown")
-    truncated = hierarchy.get("truncated", False)
+    data = cast(HierarchyData, cast(object, hierarchy))
+    classes = data.get("classes", {})
+    queried_class = data.get("queried_class", "Unknown")
+    truncated = data.get("truncated", False)
 
     if not classes:
         result = f"// No hierarchy data for: {queried_class}"
@@ -213,7 +230,7 @@ def _format_cpp_pseudocode(hierarchy: dict[str, Any], include_meta: bool = False
     return "\n".join(lines)
 
 
-def _build_class_declaration(name: str, info: dict[str, Any]) -> str:
+def _build_class_declaration(name: str, info: HierarchyClassInfo) -> str:
     """Build a C++ class declaration line.
 
     Examples:

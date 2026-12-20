@@ -1,6 +1,7 @@
 """Shared libclang discovery/configuration for MCP server and scripts."""
 
 import os
+from typing import TypedDict
 
 from clang.cindex import Config
 
@@ -9,6 +10,22 @@ try:
     from .._core import diagnostics
 except ImportError:
     import diagnostics  # type: ignore[no-redef]
+
+
+class PlatformLibConfig(TypedDict):
+    """Platform-specific libclang discovery configuration."""
+
+    lib_names: list[str]
+    system_paths: list[str]
+    llvm_config_query: str
+
+
+class LibclangRuntimeInfo(TypedDict):
+    """Current libclang runtime settings."""
+
+    loaded: bool
+    library_file: str | None
+    library_path: str | None
 
 
 def _configure_from_env() -> bool:
@@ -62,9 +79,9 @@ def _configure_from_xcrun() -> bool:
     return False
 
 
-def _get_platform_config(system: str) -> dict:
+def _get_platform_config(system: str) -> PlatformLibConfig:
     """Return platform-specific configuration for libclang discovery."""
-    platform_config = {
+    platform_config: dict[str, PlatformLibConfig] = {
         "Windows": {
             "lib_names": ["libclang.dll", "clang.dll"],
             "system_paths": [
@@ -200,7 +217,7 @@ def configure_libclang() -> bool:
     return _configure_from_system(system)
 
 
-def get_libclang_runtime_info() -> dict:
+def get_libclang_runtime_info() -> LibclangRuntimeInfo:
     """Return the current libclang runtime settings for diagnostics."""
     return {
         "loaded": bool(Config.loaded),

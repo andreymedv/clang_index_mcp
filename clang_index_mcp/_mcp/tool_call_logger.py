@@ -13,9 +13,12 @@ import os
 import re
 import time
 from collections import Counter, deque
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Protocol, TypedDict, cast
+from typing_extensions import NotRequired
 
+from .._core.type_aliases import JsonValue
 from .._search.smart_fallback import PROTOTYPE_PATTERN, looks_like_signature
 
 # Regex metacharacters that distinguish regex patterns from plain names
@@ -31,6 +34,77 @@ _SEARCH_TOOLS = {
 
 # Max size before log rotation (10 MB)
 _MAX_LOG_SIZE = 10 * 1024 * 1024
+
+
+class PatternFeatures(TypedDict):
+    """Boolean features extracted from a search pattern."""
+
+    has_parens: bool
+    has_spaces: bool
+    has_colons: bool
+    has_regex_meta: bool
+    has_type_keywords: bool
+
+
+class RecentCall(TypedDict):
+    """A recent tool call tracked for retry detection."""
+
+    tool_name: str
+    result_count: int
+    timestamp: float
+
+
+class LogEntry(TypedDict):
+    """Structured JSONL record written for a single tool call."""
+
+    tool_name: str
+    arguments: Mapping[str, JsonValue]
+    result_count: int
+    timestamp: float
+    timestamp_readable: str
+    session_id: str
+    pattern_classification: NotRequired[str]
+    pattern_features: NotRequired[PatternFeatures]
+    simple_name_fallback_count: NotRequired[int]
+    simple_name_fallback_top3: NotRequired[list[str]]
+    case_insensitive_fallback_count: NotRequired[int]
+    filters_used: NotRequired[list[str]]
+    class_distribution_top5: NotRequired[dict[str, int]]
+    namespace_distribution_top5: NotRequired[dict[str, int]]
+    retry_after_empty: NotRequired[bool]
+
+
+class IndexSymbol(Protocol):
+    """Symbol attributes accessed during empty-result enrichment."""
+
+    name: str
+    qualified_name: str
+
+
+class SymbolStore(Protocol):
+    """Symbol index surface used for fallback-count enrichment."""
+
+    def get_classes_by_name(self, name: str) -> Sequence[IndexSymbol]: ...
+
+    def get_functions_by_name(self, name: str) -> Sequence[IndexSymbol]: ...
+
+    def iter_class_items(self) -> Iterable[tuple[str, Sequence[IndexSymbol]]]: ...
+
+    def iter_function_items(self) -> Iterable[tuple[str, Sequence[IndexSymbol]]]: ...
+
+
+class AnalyzerContext(Protocol):
+    """Analyzer context exposing the in-memory symbol store."""
+
+    @property
+    def symbol_store(self) -> SymbolStore | None: ...
+
+
+class Analyzer(Protocol):
+    """Analyzer surface used for fallback-count enrichment."""
+
+    @property
+    def context(self) -> AnalyzerContext: ...
 
 
 def _classify_pattern(pattern: str) -> str:
@@ -56,7 +130,7 @@ def _classify_pattern(pattern: str) -> str:
     return "plain_name"
 
 
-def _extract_pattern_features(pattern: str) -> dict[str, bool]:
+def _extract_pattern_features(pattern: str) -> PatternFeatures:
     """Extract boolean features from a pattern for analysis."""
     type_keywords = {
         "void",
@@ -91,19 +165,19 @@ class ToolCallLogger:
     """
 
     def __init__(self, cache_dir: Path, session_id: str):
-        self.enabled = os.environ.get("MCP_TOOL_LOGGING", "0") == "1"
-        self.cache_dir = cache_dir
-        self.session_id = session_id
-        self.log_path = cache_dir / "tool_call_log.jsonl"
-        self._recent_calls: deque = deque(maxlen=20)
+        self.enabled: bool = os.environ.get("MCP_TOOL_LOGGING", "0") == "1"
+        self.cache_dir: Path = cache_dir
+        self.session_id: str = session_id
+        self.log_path: Path = cache_dir / "tool_call_log.jsonl"
+        self._recent_calls: deque[RecentCall] = deque(maxlen=20)
 
     def log_tool_call(
         self,
         name: str,
-        arguments: dict[str, Any],
+        arguments: Mapping[str, JsonValue],
         result_count: int,
         result_text: str,
-        analyzer: Any = None,
+        analyzer: Analyzer | None = None,
     ) -> None:
         """Log a tool call with enrichment. Never raises."""
         if not self.enabled:
@@ -116,13 +190,13 @@ class ToolCallLogger:
     def _log_tool_call_inner(
         self,
         name: str,
-        arguments: dict[str, Any],
+        arguments: Mapping[str, JsonValue],
         result_count: int,
         result_text: str,
-        analyzer: Any,
+        analyzer: Analyzer | None,
     ) -> None:
         now = time.time()
-        entry: dict[str, Any] = {
+        entry: LogEntry = {
             "tool_name": name,
             "arguments": arguments,
             "result_count": result_count,
@@ -131,7 +205,7 @@ class ToolCallLogger:
             "session_id": self.session_id,
         }
 
-        pattern = arguments.get("pattern", "")
+        pattern = cast(str, arguments.get("pattern", ""))
 
         # Empty-result enrichment (search tools only)
         if result_count == 0 and name in _SEARCH_TOOLS and pattern:
@@ -171,10 +245,10 @@ class ToolCallLogger:
         with open(self.log_path, "a") as f:
             f.write(json.dumps(entry) + "\n")
 
-    def _add_fallback_counts(self, entry: dict[str, Any], analyzer: Any, clean_name: str) -> None:
+    def _add_fallback_counts(self, entry: LogEntry, analyzer: Analyzer, clean_name: str) -> None:
         """Add simple_name_fallback and case_insensitive_fallback counts."""
         # Simple name lookup in class_index and function_index
-        symbol_store = analyzer.context.symbol_store
+        symbol_store = cast(SymbolStore, analyzer.context.symbol_store)
         class_hits = symbol_store.get_classes_by_name(clean_name)
         func_hits = symbol_store.get_functions_by_name(clean_name)
         all_hits = list(class_hits) + list(func_hits)
@@ -194,7 +268,7 @@ class ToolCallLogger:
                 ci_count += len(symbols)
         entry["case_insensitive_fallback_count"] = ci_count
 
-    def _extract_filters(self, arguments: dict[str, Any]) -> list[str]:
+    def _extract_filters(self, arguments: Mapping[str, JsonValue]) -> list[str]:
         """Return list of filter arguments that were provided."""
         filter_keys = [
             "class_name",
@@ -206,7 +280,7 @@ class ToolCallLogger:
         ]
         return [k for k in filter_keys if arguments.get(k)]
 
-    def _add_distribution(self, entry: dict[str, Any], result_text: str) -> None:
+    def _add_distribution(self, entry: LogEntry, result_text: str) -> None:
         """Add class/namespace distribution from result_text JSON."""
         try:
             parsed = json.loads(result_text)
@@ -215,8 +289,8 @@ class ToolCallLogger:
             if not isinstance(items, list):
                 return
 
-            classes: Counter = Counter()
-            namespaces: Counter = Counter()
+            classes: Counter[str] = Counter()
+            namespaces: Counter[str] = Counter()
             for item in items:
                 if isinstance(item, dict):
                     cn = item.get("class_name", "")

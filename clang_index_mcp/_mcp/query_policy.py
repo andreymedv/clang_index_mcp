@@ -1,12 +1,15 @@
 """Application-layer query policies: search scope parsing, result metadata, and tool readiness."""
 
-from typing import Any
+from collections.abc import Mapping
+from typing import cast
 
 from mcp.types import TextContent
 
 from .context import ctx
 from .state_manager import AnalyzerStateManager, EnhancedQueryResult
 from .tool_handlers.policy_tools import check_query_policy
+
+from .._core.type_aliases import JsonValue
 
 _VALID_SEARCH_SCOPES = ("project_code_only", "include_external_libraries")
 
@@ -35,14 +38,14 @@ QUERY_TOOL_NAMES = frozenset(
 )
 
 
-def _parse_search_scope(arguments: dict[str, Any]) -> bool:
+def _parse_search_scope(arguments: Mapping[str, JsonValue]) -> bool:
     """Convert search_scope string enum to project_only bool.
 
     Returns True (project_only) for 'project_code_only' (default),
     False for 'include_external_libraries'.
     Raises ValueError for invalid values.
     """
-    scope: str = arguments.get("search_scope", "project_code_only")
+    scope: str = cast(str, arguments.get("search_scope", "project_code_only"))
     if scope not in _VALID_SEARCH_SCOPES:
         raise ValueError(
             f"Invalid search_scope '{scope}'. " f"Must be one of: {', '.join(_VALID_SEARCH_SCOPES)}"
@@ -51,12 +54,12 @@ def _parse_search_scope(arguments: dict[str, Any]) -> bool:
 
 
 def _create_search_result(
-    data: Any,
+    data: JsonValue,
     state_manager: AnalyzerStateManager,
     tool_name: str,
     max_results: int | None = None,
     total_count: int | None = None,
-    fallback: Any = None,
+    fallback: object = None,
     empty_suggestions: list[str] | None = None,
 ) -> EnhancedQueryResult:
     """

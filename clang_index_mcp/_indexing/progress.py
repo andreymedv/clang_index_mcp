@@ -2,6 +2,20 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TypedDict
+
+
+class ProgressDict(TypedDict):
+    """JSON-serializable view of indexing progress."""
+
+    total_files: int
+    indexed_files: int
+    failed_files: int
+    cache_hits: int
+    completion_percentage: float
+    current_file: str | None
+    start_time: str | None
+    estimated_completion: str | None
 
 
 @dataclass
@@ -28,7 +42,7 @@ class IndexingProgress:
         """Check if indexing is complete."""
         return self.indexed_files + self.failed_files >= self.total_files
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> ProgressDict:
         """Convert to dictionary for JSON serialization."""
         return {
             "total_files": self.total_files,

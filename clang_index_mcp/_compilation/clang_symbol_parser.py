@@ -4,9 +4,9 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TypeAlias, TypedDict
 
-from clang.cindex import Cursor, CursorKind, TranslationUnit, Type
+from clang.cindex import Cursor, CursorKind, SourceLocation, TranslationUnit, Type
 
 from .._core import diagnostics
 from .._symbols.alias_extractor import extract_alias_info
@@ -25,7 +25,7 @@ from .._symbols.ports.parser import (
 )
 from .._symbols.signature_builder import build_human_readable_signature
 from .._symbols.usr_decoder import usr_to_display_name
-from .template_resolver import TemplateResolver
+from .template_resolver import TemplateParam, TemplateResolver
 
 if TYPE_CHECKING:
     from .._compilation.compilation_environment import CompilationEnvironment
@@ -56,6 +56,31 @@ class CommonSymbolData:
     namespace: str
     loc_info: LineRangeInfo
     doc_info: dict[str, str | None]
+
+
+class SymbolInfoKwargs(TypedDict):
+    """Keyword arguments shared by every SymbolInfo construction."""
+
+    name: str
+    file: str
+    line: int
+    column: int
+    qualified_name: str
+    is_project: bool
+    namespace: str
+    usr: str
+    start_line: int
+    end_line: int
+    header_file: str | None
+    header_line: int | None
+    header_start_line: int | None
+    header_end_line: int | None
+    is_definition: bool
+    brief: str | None
+    doc_comment: str | None
+
+
+CursorHandler: TypeAlias = Callable[[Cursor, bool, Callable[[str], bool] | None, str, str], None]
 
 
 class ClangSymbolParser(SymbolParser):
@@ -154,12 +179,12 @@ class ClangSymbolParser(SymbolParser):
                         return info
         return None
 
-    def _parse_template_params(self, primary_info: SymbolInfo) -> list[dict]:
+    def _parse_template_params(self, primary_info: SymbolInfo) -> list[TemplateParam]:
         """Parse template_parameters JSON from a primary template info."""
         if not primary_info.template_parameters:
             return []
         try:
-            result: list[dict[str, Any]] = json.loads(primary_info.template_parameters)
+            result: list[TemplateParam] = json.loads(primary_info.template_parameters)
             return result
         except (json.JSONDecodeError, TypeError):
             return []
@@ -199,7 +224,7 @@ class ClangSymbolParser(SymbolParser):
         return ""
 
     @staticmethod
-    def _extract_cursor_extent(cursor: Cursor, location: Any) -> tuple[int, int]:
+    def _extract_cursor_extent(cursor: Cursor, location: SourceLocation) -> tuple[int, int]:
         """Extract start and end lines from a cursor's extent, falling back to location line."""
         try:
             extent = cursor.extent
@@ -339,7 +364,7 @@ class ClangSymbolParser(SymbolParser):
             doc_info=extract_documentation(cursor),
         )
 
-    def _base_symbol_kwargs(self, cursor: Cursor, common: CommonSymbolData) -> dict[str, Any]:
+    def _base_symbol_kwargs(self, cursor: Cursor, common: CommonSymbolData) -> SymbolInfoKwargs:
         """Build the kwargs shared by every SymbolInfo construction."""
         loc_info = common.loc_info
         doc_info = common.doc_info
@@ -429,7 +454,7 @@ class ClangSymbolParser(SymbolParser):
         for child in cursor.get_children():
             self._process_cursor(child, should_extract_from_file, parent_class, parent_function_usr)
 
-    def _get_cursor_handler(self, kind: CursorKind) -> Callable | None:
+    def _get_cursor_handler(self, kind: CursorKind) -> CursorHandler | None:
         """Return the handler method for a given cursor kind, or None."""
         if kind == CursorKind.CLASS_TEMPLATE:
             return self._handle_class_template_cursor

@@ -8,9 +8,18 @@ allowing automatic resume on server restart.
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
+from typing_extensions import NotRequired
 
 from .._core import diagnostics
+
+
+class SessionData(TypedDict):
+    """Session state persisted to disk."""
+
+    config_file: str
+    last_accessed: NotRequired[str]
+    version: NotRequired[str]
 
 
 class SessionManager:
@@ -54,7 +63,7 @@ class SessionManager:
         except Exception as e:
             diagnostics.warning(f"Failed to save session: {e}")
 
-    def load_session(self) -> dict[str, Any] | None:
+    def load_session(self) -> SessionData | None:
         """Load last session from disk
 
         Returns:
@@ -85,7 +94,7 @@ class SessionManager:
                 return None
 
             diagnostics.debug(f"Loaded session: {session_data['config_file']}")
-            return session_data
+            return cast(SessionData, cast(object, session_data))
 
         except Exception as e:
             diagnostics.warning(f"Failed to load session: {e}")

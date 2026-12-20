@@ -4,21 +4,27 @@ Centralizes lookup of canonical types, alias details, and ambiguity handling so
 that type-alias queries are isolated from the rest of query-engine logic.
 """
 
-from typing import Any, cast
+from typing import cast
 
 from .._search.pattern_matcher import matches_qualified_pattern
-from .._search.ports.search_deps import SearchDependencies
+from .._search.ports.search_deps import SearchCacheManager, SearchDependencies
 from .._symbols.model import SymbolInfo
 
+from .._core.type_aliases import JsonValue
 
-def get_alias_details_from_db(alias_names: list[str], cache_manager) -> list[dict[str, Any]]:
+
+def get_alias_details_from_db(
+    alias_names: list[str], cache_manager: SearchCacheManager
+) -> list[JsonValue]:
     """Query the cache backend for detailed information about a set of aliases."""
-    return cast(list[dict[str, Any]], cache_manager.get_type_alias_details(alias_names))
+    return cast(list[JsonValue], cache_manager.get_type_alias_details(alias_names))
 
 
-def get_info_for_known_alias(type_name: str, cache_manager) -> dict[str, Any] | None:
+def get_info_for_known_alias(
+    type_name: str, cache_manager: SearchCacheManager
+) -> dict[str, JsonValue] | None:
     """Attempt to get type alias info from the cache if type_name is a known alias."""
-    return cast(dict[str, Any] | None, cache_manager.get_type_alias_info(type_name))
+    return cache_manager.get_type_alias_info(type_name)
 
 
 def find_type_matches(
@@ -33,11 +39,11 @@ def find_type_matches(
             for info in infos:
                 qualified_name = info.qualified_name if info.qualified_name else info.name
                 if matches_qualified_pattern(qualified_name, type_name):
-                    matches.append(info)
+                    matches.append(cast(SymbolInfo, info))
     return matches
 
 
-def check_type_ambiguity(type_name: str, matches: list[SymbolInfo]) -> dict[str, Any] | None:
+def check_type_ambiguity(type_name: str, matches: list[SymbolInfo]) -> dict[str, JsonValue] | None:
     """Check for ambiguity among matches and return error dict if ambiguous."""
     if len(matches) > 1:
         unique_qualified_names = {m.qualified_name if m.qualified_name else m.name for m in matches}
@@ -63,7 +69,7 @@ def check_type_ambiguity(type_name: str, matches: list[SymbolInfo]) -> dict[str,
 def get_type_alias_info(
     type_name: str,
     context: SearchDependencies,
-) -> dict[str, Any]:
+) -> dict[str, JsonValue]:
     """Get comprehensive type alias information."""
     input_canonical = context.cache_manager.get_canonical_for_alias(type_name)
     input_was_alias = False
@@ -98,7 +104,9 @@ def get_type_alias_info(
     )
 
     alias_names = context.cache_manager.get_aliases_for_canonical(canonical_type)
-    aliases = get_alias_details_from_db(alias_names, context.cache_manager) if alias_names else []
+    aliases: list[JsonValue] = (
+        get_alias_details_from_db(alias_names, context.cache_manager) if alias_names else []
+    )
 
     return {
         "canonical_type": canonical_type,

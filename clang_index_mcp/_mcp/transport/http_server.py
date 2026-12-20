@@ -8,6 +8,8 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Awaitable, Callable, MutableMapping
+from typing import Any, Protocol, TypeAlias, TypedDict
 from uuid import uuid4
 
 import uvicorn
@@ -24,6 +26,27 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+class JsonRpcError(TypedDict):
+    code: int
+    message: str
+
+
+class InternalErrorPayload(TypedDict):
+    jsonrpc: str
+    error: JsonRpcError
+    id: None
+
+
+AsgiMessage: TypeAlias = MutableMapping[str, Any]
+Scope: TypeAlias = MutableMapping[str, Any]
+Receive: TypeAlias = Callable[[], Awaitable[AsgiMessage]]
+Send: TypeAlias = Callable[[AsgiMessage], Awaitable[None]]
+
+
+class AsgiApp(Protocol):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None: ...
+
+
 def _parse_error_response(session_id: str) -> JSONResponse:
     """Build the JSON-RPC -32700 Parse error response."""
     return JSONResponse(
@@ -37,7 +60,7 @@ def _parse_error_response(session_id: str) -> JSONResponse:
     )
 
 
-def _internal_error_payload(message: str) -> dict:
+def _internal_error_payload(message: str) -> InternalErrorPayload:
     """Build the JSON-RPC -32603 Internal error payload body."""
     return {
         "jsonrpc": "2.0",
@@ -99,7 +122,7 @@ class MCPHTTPServer:
                 await asyncio.sleep(60)  # Check every minute
 
                 current_time = time.time()
-                sessions_to_remove = []
+                sessions_to_remove: list[str] = []
 
                 for session_id, (transport, task, last_activity) in self.sessions.items():
                     if current_time - last_activity > self.session_timeout:
@@ -121,11 +144,11 @@ class MCPHTTPServer:
             except Exception as e:
                 logger.exception(f"Error in session cleanup: {e}")
 
-    def _create_app(self) -> Starlette:
+    def _create_app(self) -> AsgiApp:
         """Create and configure the Starlette application."""
 
         @contextlib.asynccontextmanager
-        async def lifespan(app: Starlette):
+        async def lifespan(app: AsgiApp):
             """Lifespan context that suppresses CancelledError during shutdown."""
             try:
                 yield
@@ -146,14 +169,14 @@ class MCPHTTPServer:
         # For SSE transport, wrap the app with a middleware that intercepts
         # /sse and /messages paths and delegates to raw ASGI handlers
         if self.transport_type == "sse":
-            return self._wrap_with_sse_middleware(app)  # type: ignore[return-value,no-any-return]
+            return self._wrap_with_sse_middleware(app)
 
         return app
 
-    def _wrap_with_sse_middleware(self, original_app: Starlette):
+    def _wrap_with_sse_middleware(self, original_app: AsgiApp) -> AsgiApp:
         """Wrap a Starlette app with SSE path interception middleware."""
 
-        async def sse_middleware(scope, receive, send):
+        async def sse_middleware(scope: Scope, receive: Receive, send: Send) -> None:
             """Middleware that intercepts SSE paths and delegates to raw ASGI handlers."""
             if scope["type"] == "http":
                 path = scope["path"]
@@ -219,7 +242,7 @@ class MCPHTTPServer:
             logger.warning(f"JSON decode error: {e}")
             return body, _parse_error_response(session_id)
 
-    def _inject_session_header(self, request: Request, session_id: str) -> dict:
+    def _inject_session_header(self, request: Request, session_id: str) -> dict[str, object]:
         """Inject session ID into request headers for transport validation."""
         scope_headers = list(request.scope.get("headers", []))
         has_session_header = any(name.lower() == b"mcp-session-id" for name, _ in scope_headers)
@@ -271,7 +294,7 @@ class MCPHTTPServer:
             self.sessions[session_id] = (transport, task, current_time)
 
     async def _execute_transport_request(
-        self, session_id: str, modified_scope: dict, receive_with_body
+        self, session_id: str, modified_scope: dict[str, object], receive_with_body: Receive
     ) -> Response:
         """Execute the request through the transport and return the response."""
         transport, _, _ = self.sessions[session_id]
@@ -280,7 +303,7 @@ class MCPHTTPServer:
         response_headers = []
         response_body = b""
 
-        async def send(message):
+        async def send(message: AsgiMessage) -> None:
             nonlocal response_status, response_headers, response_body
             if message["type"] == "http.response.start":
                 response_status = message.get("status", 200)
@@ -333,7 +356,7 @@ class MCPHTTPServer:
             # Create a custom receive function that replays the body we already read
             body_sent = False
 
-            async def receive_with_body():
+            async def receive_with_body() -> AsgiMessage:
                 nonlocal body_sent
                 if not body_sent:
                     body_sent = True
@@ -357,7 +380,7 @@ class MCPHTTPServer:
                 headers={"mcp-session-id": session_id},
             )
 
-    async def handle_sse_endpoint(self, scope, receive, send):
+    async def handle_sse_endpoint(self, scope: Scope, receive: Receive, send: Send) -> None:
         """
         Handle SSE endpoint using SseServerTransport.
 
@@ -390,7 +413,7 @@ class MCPHTTPServer:
         except Exception as e:
             logger.debug(f"SSE connection terminated: {e}")
 
-    async def handle_messages_endpoint(self, scope, receive, send):
+    async def handle_messages_endpoint(self, scope: Scope, receive: Receive, send: Send) -> None:
         """
         Handle POST /messages endpoint for SSE transport.
 

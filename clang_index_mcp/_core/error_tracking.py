@@ -17,6 +17,8 @@ try:
 except ImportError:
     import diagnostics  # type: ignore[no-redef]
 
+from .type_aliases import JsonValue
+
 OperationClass = Literal["read", "write"]
 
 # Operation names starting with these prefixes persist state and belong to the
@@ -74,8 +76,8 @@ class ErrorTracker:
         self.consecutive_errors: dict[str, int] = {}
 
         # Error-state channel (REQ-6.8.6)
-        self._last_error: dict[str, Any] | None = None
-        self._last_error_by_operation: dict[str, dict[str, Any]] = {}
+        self._last_error: dict[str, JsonValue] | None = None
+        self._last_error_by_operation: dict[str, dict[str, JsonValue]] = {}
         self._degraded_operations: set[str] = set()
         self._degraded_classes: dict[str, bool] = {"read": False, "write": False}
 
@@ -135,7 +137,7 @@ class ErrorTracker:
             self.error_counts[operation] = self.error_counts.get(operation, 0) + 1
             self.consecutive_errors[operation] = self.consecutive_errors.get(operation, 0) + 1
 
-            error_state = {
+            error_state: dict[str, JsonValue] = {
                 "operation": operation,
                 "error_type": error_type,
                 "message": error_message,
@@ -206,7 +208,7 @@ class ErrorTracker:
             self._refresh_class_flags()
             return degraded
 
-    def last_error_for(self, operation: str) -> dict[str, Any] | None:
+    def last_error_for(self, operation: str) -> dict[str, JsonValue] | None:
         """Return the most recent error state for one operation, or None."""
         with self._lock:
             record = self._last_error_by_operation.get(operation)

@@ -1,7 +1,8 @@
 """SQLite-backed database maintenance, health checks, and performance monitoring."""
 
 import time
-from typing import Any
+from typing import TypeAlias, TypedDict
+from typing_extensions import NotRequired
 
 from ..._symbols.model import SymbolInfo
 from .base import BaseRepository
@@ -13,13 +14,62 @@ except ImportError:
     import diagnostics  # type: ignore[no-redef]
 
 
+class SymbolStats(TypedDict):
+    """Detailed symbol statistics."""
+
+    total_symbols: NotRequired[int]
+    by_kind: NotRequired[dict[str, object]]
+    project_symbols: NotRequired[int]
+    dependency_symbols: NotRequired[int]
+    total_files: NotRequired[int]
+    db_size_bytes: NotRequired[int]
+    db_size_mb: NotRequired[float]
+
+
+class MaintenanceResults(TypedDict):
+    """Outcome of an automatic maintenance run."""
+
+    analyze: bool
+    optimize: bool
+    vacuum: bool
+    vacuum_skipped_reason: str | None
+
+
+class MaintenanceError(TypedDict):
+    """Automatic maintenance failure payload."""
+
+    error: str
+
+
+AutoMaintenanceResult: TypeAlias = MaintenanceResults | MaintenanceError
+
+
+class HealthStatus(TypedDict):
+    """Comprehensive database health report."""
+
+    status: str
+    checks: dict[str, dict[str, object]]
+    warnings: list[str]
+    errors: list[str]
+
+
+class HealthError(TypedDict):
+    """Degraded health report produced when checks fail."""
+
+    status: str
+    errors: list[str]
+
+
+HealthResult: TypeAlias = HealthStatus | HealthError
+
+
 class MaintenanceService(BaseRepository):
     """Handles database maintenance, integrity checks, health status, and perf monitoring."""
 
-    def get_symbol_stats(self) -> dict[str, Any]:
+    def get_symbol_stats(self) -> SymbolStats:
         """Get detailed symbol statistics."""
         try:
-            stats: dict[str, Any] = {}
+            stats: SymbolStats = {}
             cursor = self.conn.execute("SELECT COUNT(*) FROM symbols")
             stats["total_symbols"] = cursor.fetchone()[0]
             cursor = self.conn.execute("""
@@ -130,11 +180,11 @@ class MaintenanceService(BaseRepository):
 
     def auto_maintenance(
         self, vacuum_threshold_mb: float = 100.0, vacuum_min_waste_mb: float = 10.0
-    ) -> dict[str, Any]:
+    ) -> AutoMaintenanceResult:
         """Run automatic maintenance based on database health."""
         try:
             diagnostics.info("Running auto-maintenance...")
-            results: dict[str, Any] = {
+            results: MaintenanceResults = {
                 "analyze": False,
                 "optimize": False,
                 "vacuum": False,
@@ -145,10 +195,9 @@ class MaintenanceService(BaseRepository):
             stats = self.get_symbol_stats()
             db_size_mb = stats.get("db_size_mb", 0)
             if db_size_mb < vacuum_threshold_mb:
-                results["vacuum_skipped_reason"] = (
-                    f"Database too small ({db_size_mb:.2f} MB < {vacuum_threshold_mb} MB)"
-                )
-                diagnostics.info(results["vacuum_skipped_reason"])
+                skip_reason = f"Database too small ({db_size_mb:.2f} MB < {vacuum_threshold_mb} MB)"
+                results["vacuum_skipped_reason"] = skip_reason
+                diagnostics.info(skip_reason)
             else:
                 cursor = self.conn.execute("PRAGMA freelist_count")
                 freelist_count = cursor.fetchone()[0]
@@ -161,10 +210,11 @@ class MaintenanceService(BaseRepository):
                     )
                     results["vacuum"] = self.vacuum()
                 else:
-                    results["vacuum_skipped_reason"] = (
+                    skip_reason = (
                         f"Insufficient waste ({waste_mb:.2f} MB < {vacuum_min_waste_mb} MB)"
                     )
-                    diagnostics.info(results["vacuum_skipped_reason"])
+                    results["vacuum_skipped_reason"] = skip_reason
+                    diagnostics.info(skip_reason)
             diagnostics.info(f"Auto-maintenance complete: {results}")
             return results
         except Exception as e:
@@ -197,13 +247,17 @@ class MaintenanceService(BaseRepository):
             diagnostics.error(message)
             return False, message
 
-    def _check_fts5_health(self, health: dict[str, Any], stats: dict[str, Any]) -> None:
+    def _check_fts5_health(self, health: HealthStatus, stats: SymbolStats) -> None:
         """Check FTS5 index health and update health dict."""
         try:
             cursor = self.conn.execute("SELECT COUNT(*) FROM symbols_fts")
             fts_count = cursor.fetchone()[0]
             symbol_count = stats.get("total_symbols", 0)
-            fts_health = {"fts_count": fts_count, "symbol_count": symbol_count, "status": "ok"}
+            fts_health: dict[str, object] = {
+                "fts_count": fts_count,
+                "symbol_count": symbol_count,
+                "status": "ok",
+            }
             if fts_count != symbol_count:
                 warning = (
                     f"FTS5 count mismatch: {fts_count} FTS vs {symbol_count} symbols. "
@@ -216,12 +270,12 @@ class MaintenanceService(BaseRepository):
             health["errors"].append(f"FTS5 check failed: {e}")
             health["checks"]["fts_index"] = {"status": "error", "error": str(e)}
 
-    def _check_wal_mode(self, health: dict[str, Any]) -> None:
+    def _check_wal_mode(self, health: HealthStatus) -> None:
         """Check WAL journal mode and update health dict."""
         try:
             cursor = self.conn.execute("PRAGMA journal_mode")
             journal_mode = cursor.fetchone()[0].lower()
-            wal_health = {
+            wal_health: dict[str, object] = {
                 "journal_mode": journal_mode,
                 "status": "ok" if journal_mode == "wal" else "warning",
             }
@@ -233,7 +287,7 @@ class MaintenanceService(BaseRepository):
             health["errors"].append(f"WAL check failed: {e}")
 
     @staticmethod
-    def _determine_overall_status(health: dict[str, Any]) -> None:
+    def _determine_overall_status(health: HealthStatus) -> None:
         """Set overall health status based on errors and warnings."""
         if health["errors"]:
             health["status"] = "error"
@@ -242,10 +296,10 @@ class MaintenanceService(BaseRepository):
         else:
             health["status"] = "healthy"
 
-    def get_health_status(self) -> dict[str, Any]:
+    def get_health_status(self) -> HealthResult:
         """Get comprehensive database health status."""
         try:
-            health: dict[str, Any] = {
+            health: HealthStatus = {
                 "status": "unknown",
                 "checks": {},
                 "warnings": [],
@@ -271,10 +325,10 @@ class MaintenanceService(BaseRepository):
             diagnostics.error(f"Failed to get health status: {e}")
             return {"status": "error", "errors": [str(e)]}
 
-    def get_table_sizes(self) -> dict[str, dict[str, Any]]:
+    def get_table_sizes(self) -> dict[str, object]:
         """Get size information for all tables."""
         try:
-            tables: dict[str, dict[str, Any]] = {}
+            tables: dict[str, object] = {}
             cursor = self.conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )
@@ -296,10 +350,10 @@ class MaintenanceService(BaseRepository):
         db_path: str | None = None,
         connection_timeout: int = 300,
         last_access: float = 0.0,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """Get comprehensive cache statistics."""
         try:
-            stats: dict[str, Any] = {}
+            stats: dict[str, object] = {}
             symbol_stats = self.get_symbol_stats()
             stats.update(symbol_stats)
             cursor = self.conn.execute("""

@@ -8,8 +8,8 @@ reporting, and finalization.
 
 import sys
 import time
-from concurrent.futures import as_completed
-from typing import TYPE_CHECKING, Any
+from concurrent.futures import Executor, Future, as_completed
+from typing import TYPE_CHECKING, Protocol
 
 from .._core import diagnostics
 from .._symbols.indexing_callbacks import IndexingCallbacks
@@ -20,10 +20,37 @@ if TYPE_CHECKING:
     from .._core.concurrency_context import ConcurrencyContext
     from .._indexing.execution_config import ExecutionConfig
     from .._indexing.indexing_progress_reporter import IndexingProgressReporter
+    from .._indexing.worker_result_merger import WorkerResult
     from .._persistence.cache_manager import CacheManager
     from .._persistence.cache_orchestrator import CacheOrchestrator
     from .._symbols.symbol_extractor import SymbolExtractor
     from .._symbols.symbol_index_store import SymbolIndexStore
+
+
+class _TaskSubmitter(Protocol):
+    """Surface of IndexingTaskSubmitter used for a full project indexing run."""
+
+    def submit_indexing_tasks(
+        self, executor: "Executor", files: list[str], force: bool, include_dependencies: bool
+    ) -> dict[Future[WorkerResult], str]: ...
+
+
+class _WorkerResultMerger(Protocol):
+    """Surface of WorkerResultMerger used for a full project indexing run."""
+
+    def get_worker_result(
+        self, future: Future[WorkerResult], file_path: str
+    ) -> tuple[bool, bool]: ...
+
+    def flush_cache_writes(self) -> None: ...
+
+
+class _RefreshPipeline(Protocol):
+    """Surface of RefreshPipeline used for the cache-initial refresh."""
+
+    def refresh_if_needed(
+        self, include_dependencies: bool, callbacks: IndexingCallbacks | None = None
+    ) -> int: ...
 
 
 class ProjectIndexingOrchestrator:
@@ -40,9 +67,9 @@ class ProjectIndexingOrchestrator:
         symbol_extractor: "SymbolExtractor",
         symbol_store: "SymbolIndexStore",
         progress_reporter: "IndexingProgressReporter",
-        task_submitter: Any,
-        worker_result_merger: Any,
-        refresh_pipeline: Any = None,
+        task_submitter: _TaskSubmitter,
+        worker_result_merger: _WorkerResultMerger,
+        refresh_pipeline: _RefreshPipeline | None = None,
     ):
         """
         Initialize the project indexing orchestrator.

@@ -29,6 +29,7 @@ dependencies = [
     "libclang>=16.0.0",
     "starlette>=0.32.0",  # HTTP/SSE transport support
     "uvicorn>=0.24.0",    # ASGI server for HTTP/SSE transports
+    "typing_extensions>=4.9",  # NotRequired for Python 3.10 (typing.NotRequired is 3.11+)
 ]
 
 [project.scripts]

@@ -6,21 +6,42 @@ and re-indexes them incrementally.
 """
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 from .._core import diagnostics
 from .._symbols.indexing_callbacks import IndexingCallbacks
 
 if TYPE_CHECKING:
-    from concurrent.futures import Executor
+    from concurrent.futures import Executor, Future
 
     from .._compilation.compilation_environment import CompilationEnvironment
     from .._indexing.execution_config import ExecutionConfig
     from .._indexing.indexing_progress_reporter import IndexingProgressReporter
+    from .._indexing.worker_result_merger import WorkerResult
     from .._persistence.cache_manager import CacheManager
     from .._persistence.cache_orchestrator import CacheOrchestrator
     from .._symbols.symbol_extractor import SymbolExtractor
     from .._symbols.symbol_index_store import SymbolIndexStore
+
+
+class _TaskSubmitter(Protocol):
+    """Surface of IndexingTaskSubmitter used by the refresh loop."""
+
+    def submit_refresh_tasks(
+        self,
+        executor: "Executor",
+        modified_files: list[str],
+        new_files: list[str],
+        include_dependencies: bool,
+    ) -> dict[Future[WorkerResult], str]: ...
+
+
+class _WorkerResultMerger(Protocol):
+    """Surface of WorkerResultMerger used by the refresh loop."""
+
+    def process_refresh_result(self, file_path: str, res: WorkerResult) -> bool: ...
+
+    def flush_cache_writes(self) -> None: ...
 
 
 class RefreshPipeline:
@@ -35,8 +56,8 @@ class RefreshPipeline:
         symbol_extractor: "SymbolExtractor",
         symbol_store: "SymbolIndexStore",
         progress_reporter: "IndexingProgressReporter",
-        task_submitter: Any,
-        worker_result_merger: Any,
+        task_submitter: _TaskSubmitter,
+        worker_result_merger: _WorkerResultMerger,
     ):
         """
         Initialize the refresh pipeline.

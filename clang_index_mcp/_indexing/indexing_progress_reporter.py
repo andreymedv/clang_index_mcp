@@ -59,7 +59,7 @@ class IndexingProgressReporter:
         cache_hits: int,
         start_time: float,
         is_terminal: bool,
-        progress_callback: Callable | None,
+        progress_callback: Callable[[IndexingProgress], None] | None,
         file_path: str,
     ):
         """Log progress and invoke callback."""
@@ -106,7 +106,7 @@ class IndexingProgressReporter:
         start_time: float,
         last_report_time: float,
         is_terminal: bool,
-        progress_callback: Callable | None,
+        progress_callback: Callable[[IndexingProgress], None] | None,
         file_path: str,
     ) -> float:
         """Report progress if enough time has passed; return updated last_report_time."""
@@ -129,7 +129,7 @@ class IndexingProgressReporter:
 
     @staticmethod
     def report_refresh_progress(
-        progress_callback: Callable,
+        progress_callback: Callable[[IndexingProgress], None],
         total_files: int,
         refreshed: int,
         failed: int,

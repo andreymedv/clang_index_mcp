@@ -6,18 +6,19 @@ names (e.g. a typedef and its underlying std::function type).
 """
 
 from .._core import diagnostics
+from .ports.search_deps import SearchCacheManager
 
 
 class TypeAliasExpander:
     """Expands a type name to include aliases and canonical equivalents."""
 
-    def __init__(self, cache_manager):
+    def __init__(self, cache_manager: SearchCacheManager | None):
         """
         Args:
             cache_manager: Object providing get_canonical_for_alias() and
                            get_aliases_for_canonical(). May be None.
         """
-        self.cache_manager = cache_manager
+        self.cache_manager: SearchCacheManager | None = cache_manager
 
     def collect_alias_expansions(self, type_name: str) -> list[str]:
         """Collect all alias and canonical type expansions for a given type name."""
@@ -79,6 +80,6 @@ class TypeAliasExpander:
         return self.collect_alias_expansions(type_name)
 
 
-def expand_type_name(type_name: str, cache_manager) -> list[str]:
+def expand_type_name(type_name: str, cache_manager: SearchCacheManager | None) -> list[str]:
     """Convenience function for one-shot type alias expansion."""
     return TypeAliasExpander(cache_manager).expand_type_name(type_name)

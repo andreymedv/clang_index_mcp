@@ -6,12 +6,16 @@ and indirect inheritance through template parameters (e.g. ``class Foo<T> : publ
 
 import json
 import re
-from typing import Any
+from collections.abc import Iterable
+from types import TracebackType
+from typing import Protocol, TypedDict, cast
+from typing_extensions import NotRequired
 
 from .._search.pattern_matcher import (
     matches_qualified_pattern,
     normalize_template_whitespace,
 )
+from .._search.search_engine import SymbolLocation
 from .._search.symbol_name_utils import (
     extract_simple_name,
     is_dependent_type_name,
@@ -21,11 +25,46 @@ from .._search.symbol_name_utils import (
 from .._symbols.model import SymbolInfo, build_location_objects, omit_empty
 
 
+class ClassIndexStore(Protocol):
+    """Minimal class-index interface used by template inheritance analysis."""
+
+    def get_classes_by_name(self, name: str) -> list[SymbolInfo]: ...
+
+    def has_class_name(self, name: str) -> bool: ...
+
+    def iter_class_items(self) -> Iterable[tuple[str, list[SymbolInfo]]]: ...
+
+
+class IndexLock(Protocol):
+    """Context-manager lock guarding the symbol index."""
+
+    def __enter__(self) -> bool: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+        /,
+    ) -> None: ...
+
+
+class DerivedClass(TypedDict):
+    """Entry describing a class derived from the queried base class."""
+
+    qualified_name: str
+    kind: str
+    is_project: bool
+    base_classes: list[str]
+    declaration: NotRequired[SymbolLocation]
+    definition: NotRequired[SymbolLocation]
+
+
 def check_template_param_inheritance(
     base_class: str,
     target_class: str,
-    symbol_store,
-    index_lock,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
 ) -> bool:
     """
     Check if a class indirectly inherits from target_class through template
@@ -93,7 +132,7 @@ def check_template_param_inheritance(
 
 
 def get_template_param_inheritance_indices(
-    template_name: str, symbol_store, index_lock
+    template_name: str, symbol_store: ClassIndexStore, index_lock: IndexLock
 ) -> list[int]:
     """
     Get the template parameter indices that a template inherits from.
@@ -207,7 +246,9 @@ def parse_template_args(args_str: str) -> list[str]:
     return args
 
 
-def get_template_patterns(simple_name: str, symbol_store, index_lock) -> list[str]:
+def get_template_patterns(
+    simple_name: str, symbol_store: ClassIndexStore, index_lock: IndexLock
+) -> list[str]:
     """Get template patterns for matching derived classes."""
     template_patterns: list[str] = []
     with index_lock:
@@ -249,8 +290,8 @@ def is_derived_from(
     info: SymbolInfo,
     template_patterns: list[str],
     simple_name: str,
-    symbol_store,
-    index_lock,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
 ) -> bool:
     """Check if a symbol inherits from the target class or any specialization."""
     tparam_names: set[str] = set()
@@ -283,9 +324,9 @@ def is_derived_from(
 def get_derived_classes(
     class_name: str,
     project_only: bool,
-    symbol_store,
-    index_lock,
-) -> list[dict[str, Any]]:
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
+) -> list[DerivedClass]:
     """
     Get all classes that derive from the given class.
 
@@ -303,7 +344,7 @@ def get_derived_classes(
     Returns:
         List of classes that inherit from the given class or any specialization
     """
-    derived_classes = []
+    derived_classes: list[DerivedClass] = []
 
     # Normalize class_name: extract simple name from qualified name
     simple_name = extract_simple_name(class_name)
@@ -315,21 +356,29 @@ def get_derived_classes(
                 if not project_only or info.is_project:
                     if matcher(info):
                         derived_classes.append(
-                            omit_empty(
-                                {
-                                    "qualified_name": info.qualified_name or info.name,
-                                    "kind": info.kind,
-                                    "is_project": info.is_project,
-                                    "base_classes": info.base_classes,
-                                    **build_location_objects(info),
-                                }
+                            cast(
+                                DerivedClass,
+                                cast(
+                                    object,
+                                    omit_empty(
+                                        {
+                                            "qualified_name": info.qualified_name or info.name,
+                                            "kind": info.kind,
+                                            "is_project": info.is_project,
+                                            "base_classes": info.base_classes,
+                                            **build_location_objects(info),
+                                        }
+                                    ),
+                                ),
                             )
                         )
 
     return derived_classes
 
 
-def _make_derived_matcher(class_name: str, simple_name: str, symbol_store, index_lock):
+def _make_derived_matcher(
+    class_name: str, simple_name: str, symbol_store: ClassIndexStore, index_lock: IndexLock
+):
     """Build a predicate deciding whether a class derives from the target.
 
     Query names that carry template arguments (e.g. ``T<A1>``) match only the
@@ -352,7 +401,9 @@ def _make_derived_matcher(class_name: str, simple_name: str, symbol_store, index
     return match_pattern
 
 
-def _inherits_exact_key(info: SymbolInfo, exact_key: str, symbol_store, index_lock) -> bool:
+def _inherits_exact_key(
+    info: SymbolInfo, exact_key: str, symbol_store: ClassIndexStore, index_lock: IndexLock
+) -> bool:
     """Return True if any base of ``info`` resolves to the exact node key."""
     for base_class in info.base_classes:
         if resolve_class_key(base_class, symbol_store, index_lock) == exact_key:
@@ -384,7 +435,7 @@ def format_specialization_key(template_name: str, args: list[str]) -> str:
     return normalize_template_whitespace(f"{template_name}<{inner}>")
 
 
-def resolve_class_key(raw: str, symbol_store, index_lock) -> str:
+def resolve_class_key(raw: str, symbol_store: ClassIndexStore, index_lock: IndexLock) -> str:
     """Resolve a raw class/base name to a canonical node key.
 
     Specialization names keep their template arguments (``T<A1>``); the
@@ -403,7 +454,7 @@ def resolve_class_key(raw: str, symbol_store, index_lock) -> str:
     return format_specialization_key(resolved_name, args)
 
 
-def _resolve_plain_key(lookup: str, symbol_store, index_lock) -> str:
+def _resolve_plain_key(lookup: str, symbol_store: ClassIndexStore, index_lock: IndexLock) -> str:
     """Resolve a non-specialization name to its indexed qualified name."""
     is_qual = "::" in lookup
     simple = extract_simple_name(lookup)
@@ -572,7 +623,9 @@ def _decode_usr_type_name(text: str) -> tuple[str, str]:
     return name, text
 
 
-def find_full_specializations(primary: SymbolInfo, symbol_store, index_lock) -> list[SymbolInfo]:
+def find_full_specializations(
+    primary: SymbolInfo, symbol_store: ClassIndexStore, index_lock: IndexLock
+) -> list[SymbolInfo]:
     """Return full specialization symbols of the given primary class template."""
     simple = extract_simple_name(primary.qualified_name or primary.name)
     with index_lock:
@@ -588,7 +641,10 @@ def find_full_specializations(primary: SymbolInfo, symbol_store, index_lock) -> 
 
 
 def recover_specialization_args(
-    spec: SymbolInfo, primary: SymbolInfo | None, symbol_store, index_lock
+    spec: SymbolInfo,
+    primary: SymbolInfo | None,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
 ) -> list[str] | None:
     """Recover the template arguments of an indexed specialization symbol.
 
@@ -623,8 +679,8 @@ def _args_from_base_substitution(spec: SymbolInfo, primary: SymbolInfo) -> list[
 def find_matching_specialization(
     primary: SymbolInfo,
     template_args: list[str],
-    symbol_store,
-    index_lock,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
 ) -> SymbolInfo | None:
     """Find the indexed full specialization of ``primary`` for ``template_args``.
 
@@ -647,8 +703,8 @@ def _match_specialization_by_bases(
     primary: SymbolInfo,
     template_args: list[str],
     specs: list[SymbolInfo],
-    symbol_store,
-    index_lock,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
 ) -> SymbolInfo | None:
     if not _base_uses_template_params(primary.base_classes, primary.template_parameters):
         return None

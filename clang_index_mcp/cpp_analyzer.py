@@ -39,6 +39,8 @@ except ImportError:
     diagnostics.fatal("clang package not found. Install with: pip install libclang")
     sys.exit(1)
 
+from ._core.type_aliases import JsonValue
+
 
 class CppAnalyzer:
     """
@@ -152,7 +154,7 @@ class CppAnalyzer:
             # Suppress errors during shutdown - resources will be cleaned up by OS
             pass
 
-    def get_compile_commands_stats(self) -> dict[str, Any]:
+    def get_compile_commands_stats(self) -> dict[str, JsonValue]:
         """Get compile commands statistics (delegates to compilation_env)."""
         return self._root.compilation_env.get_compile_commands_stats()
 
@@ -214,7 +216,7 @@ class CppAnalyzer:
         namespace: str | None = None,
         max_results: int | None = None,
         include_base_classes: bool = True,
-    ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], int]:
+    ) -> list[dict[str, JsonValue]] | tuple[list[dict[str, JsonValue]], int]:
         """Search for classes matching pattern (delegates to query_engine)."""
         return self._root.query_engine.search_classes(
             pattern, project_only, file_name, namespace, max_results, include_base_classes
@@ -230,7 +232,7 @@ class CppAnalyzer:
         max_results: int | None = None,
         signature_pattern: str | None = None,
         include_attributes: bool = False,
-    ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], int]:
+    ) -> list[dict[str, JsonValue]] | tuple[list[dict[str, JsonValue]], int]:
         """Search for functions matching pattern (delegates to query_engine)."""
         return self._root.query_engine.search_functions(
             pattern,
@@ -265,7 +267,7 @@ class CppAnalyzer:
             callbacks=callbacks,
         )
 
-    def get_class_info(self, class_name: str) -> dict[str, Any] | None:
+    def get_class_info(self, class_name: str) -> dict[str, JsonValue] | None:
         """Get detailed information about a specific class (delegates to query_engine)."""
         return self._root.query_engine.get_class_info(class_name)
 
@@ -275,7 +277,7 @@ class CppAnalyzer:
         """Get signature details for functions (delegates to query_engine)."""
         return self._root.query_engine.get_function_signature(function_name, class_name)
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, Any]:
+    def get_type_alias_info(self, type_name: str) -> dict[str, JsonValue]:
         """Get comprehensive type alias information (delegates to query_engine)."""
         return self._root.query_engine.get_type_alias_info(type_name)
 
@@ -287,7 +289,7 @@ class CppAnalyzer:
         namespace: str | None = None,
         max_results: int | None = None,
         signature_pattern: str | None = None,
-    ) -> dict[str, list[dict[str, Any]]] | tuple[dict[str, list[dict[str, Any]]], int]:
+    ) -> dict[str, list[dict[str, JsonValue]]] | tuple[dict[str, list[dict[str, JsonValue]]], int]:
         """Search for all symbols (classes and functions) matching pattern (delegates to query_engine)."""
         return self._root.query_engine.search_symbols(
             pattern, project_only, symbol_types, namespace, max_results, signature_pattern
@@ -295,7 +297,7 @@ class CppAnalyzer:
 
     def get_derived_classes(
         self, class_name: str, project_only: bool = True
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, JsonValue]]:
         """Get all classes that derive from the given class (delegates to query_engine)."""
         return self._root.query_engine.get_derived_classes(class_name, project_only)
 
@@ -330,7 +332,7 @@ class CppAnalyzer:
         class_name: str = "",
         include_call_sites: bool = True,
         project_only: bool = True,
-    ) -> dict[str, Any]:
+    ) -> dict[str, JsonValue]:
         """Find all functions that call the specified function."""
         return self._root.call_graph_service.find_incoming_calls(
             function_name, class_name, include_call_sites, project_only
@@ -338,11 +340,13 @@ class CppAnalyzer:
 
     def find_callees(
         self, function_name: str, class_name: str = "", project_only: bool = True
-    ) -> dict[str, Any]:
+    ) -> dict[str, JsonValue]:
         """Find all functions called by the specified function."""
         return self._root.call_graph_service.find_callees(function_name, class_name, project_only)
 
-    def get_call_sites(self, function_name: str, class_name: str = "") -> list[dict[str, Any]]:
+    def get_call_sites(
+        self, function_name: str, class_name: str = ""
+    ) -> list[dict[str, JsonValue]]:
         """Get all call sites FROM a specific function."""
         return self._root.call_graph_service.get_call_sites(function_name, class_name)
 
@@ -352,13 +356,13 @@ class CppAnalyzer:
         """Find call paths from one function to another using BFS."""
         return self._root.call_graph_service.get_call_path(from_function, to_function, max_depth)
 
-    def find_in_file(self, file_path: str, pattern: str) -> dict[str, Any]:
+    def find_in_file(self, file_path: str, pattern: str) -> dict[str, JsonValue]:
         """Search for symbols within a specific file or files matching a glob pattern (delegates to query_engine)."""
         return self._root.query_engine.find_in_file(file_path, pattern)
 
     async def get_files_containing_symbol(
         self, symbol_name: str, symbol_kind: str | None = None, project_only: bool = True
-    ) -> dict[str, Any]:
+    ) -> dict[str, JsonValue]:
         """Get all files that contain references to or define a symbol (delegates to query_engine)."""
         return await self._root.query_engine.get_files_containing_symbol(
             symbol_name, symbol_kind, project_only
@@ -366,7 +370,7 @@ class CppAnalyzer:
 
     def get_parse_errors(
         self, limit: int | None = None, file_path_filter: str | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, JsonValue]]:
         """Get parse errors from the error log (for developer analysis).
 
         Args:
@@ -378,7 +382,7 @@ class CppAnalyzer:
         """
         return self.cache_manager.get_parse_errors(limit, file_path_filter)
 
-    def get_error_summary(self) -> dict[str, Any]:
+    def get_error_summary(self) -> dict[str, JsonValue]:
         """Get a summary of parse errors for developer analysis.
 
         Returns:

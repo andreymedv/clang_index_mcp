@@ -2,9 +2,11 @@
 
 import json
 import os
-from typing import Any
+from typing import cast
 
 from mcp.types import TextContent
+
+from .._core.type_aliases import JsonValue
 
 
 def resolve_project_root_from_config(config_file: str) -> str:
@@ -16,11 +18,11 @@ def resolve_project_root_from_config(config_file: str) -> str:
     """
     try:
         with open(config_file, "r") as f:
-            config_data = json.load(f)
+            config_data: dict[str, JsonValue] = json.load(f)
     except Exception as e:
         raise ValueError(f"reading config file: {e}") from e
 
-    config_root = config_data.get("project_root")
+    config_root = cast(str, config_data.get("project_root"))
     if not config_root:
         raise ValueError(f"Config file '{config_file}' is missing 'project_root' field")
 
@@ -33,7 +35,7 @@ def resolve_project_root_from_config(config_file: str) -> str:
     return project_path
 
 
-def _validate_config_file(config_file: Any) -> tuple[str | None, list[TextContent] | None]:
+def _validate_config_file(config_file: object) -> tuple[str | None, list[TextContent] | None]:
     if not config_file or not isinstance(config_file, str) or not config_file.strip():
         return None, [
             TextContent(type="text", text="Error: 'config_file' must be a non-empty string")

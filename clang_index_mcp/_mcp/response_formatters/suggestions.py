@@ -1,10 +1,36 @@
 """Conditional next-step suggestions for MCP tool responses."""
 
 import re
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import TypedDict
+from typing_extensions import NotRequired
+
+from ..._core.type_aliases import JsonValue
 
 
-def for_get_class_info(result_data: dict[str, Any]) -> list[str]:
+class MethodInfo(TypedDict):
+    """Method entry in a get_class_info payload."""
+
+    attributes: NotRequired[list[str]]
+
+
+class ClassInfoResult(TypedDict):
+    """Payload returned by get_class_info."""
+
+    error: NotRequired[JsonValue]
+    methods: NotRequired[list[MethodInfo]]
+    qualified_name: NotRequired[str]
+    notes: NotRequired[str]
+
+
+class SearchHit(TypedDict):
+    """Symbol entry in a search result list."""
+
+    name: NotRequired[str]
+    qualified_name: NotRequired[str]
+
+
+def for_get_class_info(result_data: ClassInfoResult) -> list[str]:
     """Generate next-step suggestions for get_class_info results (public: get_class_info).
 
     Args:
@@ -19,7 +45,7 @@ def for_get_class_info(result_data: dict[str, Any]) -> list[str]:
     hints: list[str] = []
 
     # Suggest finding implementations of pure virtual methods
-    methods: list[dict[str, Any]] = result_data.get("methods") or []
+    methods: list[MethodInfo] = result_data.get("methods") or []
     has_pure_virtual = any("pure_virtual" in (m.get("attributes") or []) for m in methods)
     if has_pure_virtual:
         class_name = result_data.get("qualified_name") or ""
@@ -49,7 +75,7 @@ def for_get_class_info(result_data: dict[str, Any]) -> list[str]:
 
 
 def for_search_classes(
-    results: list[dict[str, Any]],
+    results: Sequence[SearchHit],
     pattern: str = "",
     file_name: str | None = None,
     namespace: str | None = None,
@@ -81,7 +107,7 @@ def for_search_classes(
     return hints
 
 
-def for_search_functions(results: list[dict[str, Any]]) -> list[str]:
+def for_search_functions(results: Sequence[object]) -> list[str]:
     """Generate next-step suggestions for search_functions results (public: find_symbols_by_pattern).
 
     Args:
@@ -100,7 +126,7 @@ def for_search_functions(results: list[dict[str, Any]]) -> list[str]:
 
 def for_find_incoming_calls(
     function_name: str,
-    result_data: dict[str, Any],
+    result_data: Mapping[str, JsonValue],
     qualified_name: str | None = None,
 ) -> list[str]:
     """Generate next-step suggestions for find_incoming_calls results (public: find_incoming_calls).
@@ -113,7 +139,7 @@ def for_find_incoming_calls(
     Returns:
         List of suggestion strings, empty if none warranted.
     """
-    callers: list[Any] = result_data.get("callers") or [] if isinstance(result_data, dict) else []
+    callers: JsonValue = result_data.get("callers") or [] if isinstance(result_data, dict) else []
     if not callers:
         return []
     return []
@@ -121,7 +147,7 @@ def for_find_incoming_calls(
 
 def for_get_outgoing_calls(
     function_name: str,
-    result_data: dict[str, Any],
+    result_data: Mapping[str, JsonValue],
     qualified_name: str | None = None,
 ) -> list[str]:
     """Generate next-step suggestions for get_outgoing_calls results (public: find_outgoing_calls).
@@ -134,7 +160,7 @@ def for_get_outgoing_calls(
     Returns:
         List of suggestion strings, empty if none warranted.
     """
-    callees: list[Any] = result_data.get("callees") or [] if isinstance(result_data, dict) else []
+    callees: JsonValue = result_data.get("callees") or [] if isinstance(result_data, dict) else []
     if not callees:
         return []
     return []

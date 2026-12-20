@@ -4,7 +4,7 @@ Isolates lookup/accessor methods so SymbolIndexStore can focus on index
 management.
 """
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 from .._core import diagnostics
 from .._symbols.model import build_location_objects, omit_empty
@@ -113,7 +113,7 @@ def get_symbol_by_usr(store: "SymbolIndexStore", usr: str) -> Optional["SymbolIn
     return None
 
 
-def resolve_symbol_info(store: "SymbolIndexStore", usr: str) -> dict[str, Any] | None:
+def resolve_symbol_info(store: "SymbolIndexStore", usr: str) -> dict[str, object] | None:
     """
     Return a rich symbol dict for a USR, using the backend fallback if needed.
 

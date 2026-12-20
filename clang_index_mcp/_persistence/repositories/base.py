@@ -2,6 +2,12 @@
 
 import sqlite3
 from collections.abc import Callable
+from typing import TypeAlias
+
+# Mirrors typeshed's _SqliteData (PEP 249 adapted scalars): the exact set
+# sqlite3 accepts as bound parameters. bytearray/memoryview spelled out
+# instead of ReadableBuffer because that alias is typing-only before 3.12.
+SqliteParameter: TypeAlias = str | bytes | bytearray | memoryview | int | float | None
 
 
 class BaseRepository:
@@ -22,7 +28,9 @@ class BaseRepository:
         assert connection is not None, "Database connection not initialized"
         return connection
 
-    def _count_and_delete(self, table: str, condition: str, params: tuple) -> int:
+    def _count_and_delete(
+        self, table: str, condition: str, params: tuple[SqliteParameter, ...]
+    ) -> int:
         """Count rows matching ``condition`` in ``table``, then delete them.
 
         Returns the number of deleted rows (0 when nothing matched).

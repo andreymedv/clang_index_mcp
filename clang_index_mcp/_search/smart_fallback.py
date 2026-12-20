@@ -13,12 +13,53 @@ Performance: Only called when results are empty. Uses O(1) index lookups, not fu
 """
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol, TypeAlias, TypedDict
+from typing_extensions import NotRequired
 
 if TYPE_CHECKING:
     from .._symbols.symbol_index_store import SymbolIndexStore
+
+
+class IndexEntry(Protocol):
+    """Attributes of indexed symbols accessed by the fallback cascade."""
+
+    name: str
+    file: str
+    line: int
+
+
+IndexMap: TypeAlias = Mapping[str, Sequence[IndexEntry]]
+
+
+class SymbolAlternative(TypedDict):
+    """A candidate symbol suggested as an alternative match."""
+
+    name: str
+    qualified_name: str
+    file: str
+    line: int
+
+
+class FileAlternative(TypedDict):
+    """A corrected file_name suggestion."""
+
+    suggested_file_name: str
+
+
+Alternative: TypeAlias = SymbolAlternative | FileAlternative
+
+
+class FallbackMetadata(TypedDict):
+    """Metadata dict returned for EnhancedQueryResult."""
+
+    reason: str
+    searched_for: str
+    hint: str
+    suggested_pattern: NotRequired[str]
+    alternatives: NotRequired[list[Alternative]]
 
 
 @dataclass
@@ -28,12 +69,12 @@ class FallbackResult:
     reason: str  # e.g. "signature_detected", "regex_hint", "qualified_fallback"
     searched_for: str  # Original pattern
     hint: str  # Human-readable explanation
-    alternatives: list[dict[str, Any]] = field(default_factory=lambda: [])  # Max 10
+    alternatives: list[Alternative] = field(default_factory=lambda: [])  # Max 10
     suggested_pattern: str | None = None  # Corrected pattern to try
 
-    def to_metadata(self) -> dict[str, Any]:
+    def to_metadata(self) -> FallbackMetadata:
         """Convert to metadata dict for EnhancedQueryResult."""
-        result: dict[str, Any] = {
+        result: FallbackMetadata = {
             "reason": self.reason,
             "searched_for": self.searched_for,
             "hint": self.hint,
@@ -172,9 +213,7 @@ def _looks_like_short_regex(pattern: str) -> bool:
         return False
 
 
-def _index_lookup_simple(
-    index: dict[str, list[Any]], name: str, max_results: int = 10
-) -> list[dict[str, Any]]:
+def _index_lookup_simple(index: IndexMap, name: str, max_results: int = 10) -> list[Alternative]:
     """Look up a simple name in an index, return formatted alternatives."""
     name_lower = name.lower()
     candidates = index.get(name, [])
@@ -184,7 +223,7 @@ def _index_lookup_simple(
             if key.lower() == name_lower:
                 candidates = infos
                 break
-    results: list[dict[str, Any]] = []
+    results: list[Alternative] = []
     for info in candidates[:max_results]:
         results.append(
             {
@@ -198,11 +237,11 @@ def _index_lookup_simple(
 
 
 def _sample_regex_matches(
-    index: dict[str, list[Any]],
+    index: IndexMap,
     pattern: str,
     max_sample: int = 200,
     max_results: int = 10,
-) -> list[dict[str, Any]]:
+) -> list[Alternative]:
     """Test a regex pattern against a sample of index entries.
 
     Returns matching alternatives. Bounded to max_sample entries for performance.
@@ -212,7 +251,7 @@ def _sample_regex_matches(
     except re.error:
         return []
 
-    results: list[dict[str, Any]] = []
+    results: list[Alternative] = []
     checked = 0
     for infos in index.values():
         if checked >= max_sample:
@@ -247,9 +286,9 @@ class SmartFallback:
         self,
         pattern: str,
         tool_name: str,
-        class_index: dict[str, list[Any]] | None = None,
-        function_index: dict[str, list[Any]] | None = None,
-        file_index: dict[str, list[Any]] | None = None,
+        class_index: IndexMap | None = None,
+        function_index: IndexMap | None = None,
+        file_index: IndexMap | None = None,
         file_name: str | None = None,
         namespace: str | None = None,
         class_name: str | None = None,
@@ -314,8 +353,8 @@ class SmartFallback:
     def _detect_signature(
         self,
         pattern: str,
-        primary_index: dict[str, list[Any]],
-        function_index: dict[str, list[Any]],
+        primary_index: IndexMap,
+        function_index: IndexMap,
     ) -> FallbackResult | None:
         """Detect signature/prototype used as pattern instead of symbol name."""
         if not looks_like_signature(pattern):
@@ -349,9 +388,7 @@ class SmartFallback:
             alternatives=alternatives,
         )
 
-    def _detect_regex_issues(
-        self, pattern: str, primary_index: dict[str, list[Any]]
-    ) -> FallbackResult | None:
+    def _detect_regex_issues(self, pattern: str, primary_index: IndexMap) -> FallbackResult | None:
         """Detect regex anchoring issues, double escapes, etc."""
         regex_chars = set(".*+?[]{}()|\\^$")
         if not any(c in pattern for c in regex_chars):
@@ -371,9 +408,7 @@ class SmartFallback:
 
         return self._check_generic_broadening(pattern, primary_index)
 
-    def _check_double_escapes(
-        self, pattern: str, primary_index: dict[str, list[Any]]
-    ) -> FallbackResult | None:
+    def _check_double_escapes(self, pattern: str, primary_index: IndexMap) -> FallbackResult | None:
         """Check for double-escaped regex characters."""
         if not _has_double_escapes(pattern):
             return None
@@ -394,7 +429,7 @@ class SmartFallback:
         return None
 
     def _check_unnecessary_anchors(
-        self, pattern: str, primary_index: dict[str, list[Any]]
+        self, pattern: str, primary_index: IndexMap
     ) -> FallbackResult | None:
         """Check for unnecessary ^ and $ anchors in regex patterns."""
         if not _has_unnecessary_anchors(pattern):
@@ -427,9 +462,7 @@ class SmartFallback:
             )
         return None
 
-    def _check_short_regex(
-        self, pattern: str, primary_index: dict[str, list[Any]]
-    ) -> FallbackResult | None:
+    def _check_short_regex(self, pattern: str, primary_index: IndexMap) -> FallbackResult | None:
         """Check for short regex patterns that may need broadening."""
         if not _looks_like_short_regex(pattern):
             return None
@@ -451,7 +484,7 @@ class SmartFallback:
         return None
 
     def _check_generic_broadening(
-        self, pattern: str, primary_index: dict[str, list[Any]]
+        self, pattern: str, primary_index: IndexMap
     ) -> FallbackResult | None:
         """Generic fallback: try broadening with .* prefix/suffix."""
         if pattern.startswith(".*"):
@@ -477,7 +510,7 @@ class SmartFallback:
         return None
 
     def _detect_qualified_fallback(
-        self, pattern: str, primary_index: dict[str, list[Any]]
+        self, pattern: str, primary_index: IndexMap
     ) -> FallbackResult | None:
         """Detect wrong namespace in qualified name and suggest alternatives."""
         if "::" not in pattern:
@@ -512,8 +545,8 @@ class SmartFallback:
         self,
         pattern: str,
         file_name: str,
-        file_index: dict[str, list[Any]],
-        primary_index: dict[str, list[Any]],
+        file_index: IndexMap,
+        primary_index: IndexMap,
     ) -> FallbackResult | None:
         """Detect file_name filter with wrong case."""
         file_name_lower = file_name.lower()

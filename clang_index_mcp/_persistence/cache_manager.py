@@ -8,9 +8,11 @@ import time
 import traceback
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, TypeVar
+from types import TracebackType
+from typing import TYPE_CHECKING, Callable, Literal, Optional, TypeVar, cast
 
 from .._core.error_tracking import operation_class
+from .._core.type_aliases import JsonValue
 from .._indexing.ports.cache_backend import CacheBackend
 from .._persistence.cache_validation_context import CacheValidationContext
 from .._persistence.degradation import (
@@ -157,8 +159,8 @@ class CacheManager:
         self.cache_dir = self._ensure_cache_dir()
         self.error_log_path = self.cache_dir / "parse_errors.jsonl"
         self.recovery = self._init_recovery(recovery)
-        self.backend = backend if backend is not None else self._create_backend()
-        self._error_summary_extra_provider: Callable[[], dict[str, Any]] | None = None
+        self.backend: CacheBackend = backend if backend is not None else self._create_backend()
+        self._error_summary_extra_provider: Callable[[], JsonValue] | None = None
 
     @staticmethod
     def _resolve_project_identity(
@@ -276,7 +278,12 @@ class CacheManager:
         """Context manager entry."""
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ):
         """Context manager exit."""
         self.close()
         return False
@@ -420,8 +427,8 @@ class CacheManager:
         self,
         operation: str,
         func: Callable[..., T],
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
         last_error: Exception,
     ) -> BackendOutcome[T]:
         """Retry a transient failure with bounded exponential backoff (REQ-6.7.3)."""
@@ -477,8 +484,8 @@ class CacheManager:
         self,
         operation: str,
         func: Callable[..., T],
-        *args: Any,
-        **kwargs: Any,
+        *args: object,
+        **kwargs: object,
     ) -> BackendOutcome[T]:
         """
         Safely call a backend method with error tracking, recovery, and retry.
@@ -520,7 +527,7 @@ class CacheManager:
                     )
             return outcome
 
-    def _short_circuit_outcome(self, operation: str) -> BackendOutcome[Any]:
+    def _short_circuit_outcome(self, operation: str) -> BackendOutcome[T]:
         """Return a failed outcome without touching the backend (child .10)."""
         if self._degradation.should_log(operation):
             diagnostics.warning(
@@ -537,8 +544,8 @@ class CacheManager:
         self,
         operation: str,
         func: Callable[..., T],
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
         error: Exception,
     ) -> BackendOutcome[T]:
         """Handle a failed backend call without ever raising (REQ-6.8.5 / REQ-6.7.3)."""
@@ -619,7 +626,7 @@ class CacheManager:
         compile_commands_path: Path | None = None,
         compile_commands_mtime: float | None = None,
         validation_context: CacheValidationContext | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """Load cache if it exists and is valid, checking for configuration changes"""
         if validation_context is not None:
             config_file_path = validation_context.config_file_path
@@ -671,7 +678,7 @@ class CacheManager:
 
     def load_file_cache(
         self, file_path: str, current_hash: str, compile_args_hash: str | None = None
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """Load cached data for a file if hash matches"""
         outcome = self._safe_backend_call(
             "load_file_cache",
@@ -727,7 +734,7 @@ class CacheManager:
         except Exception:
             pass  # Silently fail for progress tracking
 
-    def load_progress(self) -> dict[str, Any] | None:
+    def load_progress(self) -> dict[str, JsonValue] | None:
         """Load indexing progress if available"""
         try:
             progress_file = self.cache_dir / "indexing_progress.json"
@@ -735,12 +742,12 @@ class CacheManager:
                 return None
 
             with open(progress_file, "r") as f:
-                data: dict[str, Any] = json.load(f)
+                data: dict[str, JsonValue] = json.load(f)
                 return data
         except Exception:
             return None
 
-    def get_error_summary(self) -> dict[str, Any]:
+    def get_error_summary(self) -> dict[str, JsonValue]:
         """
         Get summary of cache errors and health status.
 
@@ -754,8 +761,8 @@ class CacheManager:
         parse_errors = self.get_parse_errors()
 
         # Count unique files and error types from parse errors
-        unique_files: set[str] = set()
-        error_types: dict[str, int] = {}
+        unique_files: set[JsonValue] = set()
+        error_types: dict[JsonValue, int] = {}
         for error in parse_errors:
             unique_files.add(error["file_path"])
             error_type = error.get("error_type", "Unknown")
@@ -764,10 +771,10 @@ class CacheManager:
         # Combine both sources
         summary = tracker_summary.copy()
         summary["backend_type"] = "sqlite"
-        summary["total_errors"] = tracker_summary["total_errors"] + len(parse_errors)
+        summary["total_errors"] = cast(int, tracker_summary["total_errors"]) + len(parse_errors)
         summary["unique_files"] = len(unique_files)
-        summary["error_types"] = error_types
-        summary["degradation"] = self._degradation.get_states()
+        summary["error_types"] = cast(JsonValue, error_types)
+        summary["degradation"] = cast(JsonValue, self._degradation.get_states())
         if self._error_summary_extra_provider is not None:
             try:
                 extra = self._error_summary_extra_provider()
@@ -778,9 +785,7 @@ class CacheManager:
 
         return summary
 
-    def set_error_summary_extra_provider(
-        self, provider: Callable[[], dict[str, Any]] | None
-    ) -> None:
+    def set_error_summary_extra_provider(self, provider: Callable[[], JsonValue] | None) -> None:
         """Register a callback merged into get_error_summary (additive keys).
 
         Used by the background cache writer to expose failure counters and
@@ -827,7 +832,7 @@ class CacheManager:
         query = self._channel_method("get_and_clear_degraded")
         return bool(query(operation)) if query is not None else False
 
-    def last_error_for(self, operation: str) -> dict[str, Any] | None:
+    def last_error_for(self, operation: str) -> object | None:
         """Return the most recent backend error state for one operation."""
         query = self._channel_method("last_error_for")
         return query(operation) if query is not None else None
@@ -883,7 +888,7 @@ class CacheManager:
 
     def get_parse_errors(
         self, limit: int | None = None, file_path_filter: str | None = None
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, JsonValue]]:
         """Get parse errors from the error log.
 
         Args:
@@ -927,7 +932,7 @@ class CacheManager:
             print(f"Failed to load parse errors: {e}", file=sys.stderr)
             return []
 
-    def get_parse_error_summary(self) -> dict[str, Any]:
+    def get_parse_error_summary(self) -> dict[str, object]:
         """Get a summary of parse errors for developer analysis.
 
         Returns:
@@ -936,7 +941,7 @@ class CacheManager:
         errors = self.get_parse_errors()
 
         # Count errors by type
-        error_types: defaultdict[str, int] = defaultdict(int)
+        error_types: defaultdict[JsonValue, int] = defaultdict(int)
         files_with_errors = set()
         for error in errors:
             error_types[error.get("error_type", "Unknown")] += 1
@@ -976,7 +981,9 @@ class CacheManager:
                 # Keep recent errors
                 cutoff_time = time.time() - (older_than_days * 86400)
                 errors = self.get_parse_errors()
-                kept_errors = [e for e in errors if e.get("timestamp", 0) > cutoff_time]
+                kept_errors = [
+                    e for e in errors if cast(float, e.get("timestamp", 0)) > cutoff_time
+                ]
                 cleared_count = len(errors) - len(kept_errors)
 
                 # Rewrite file with kept errors
@@ -1051,7 +1058,7 @@ class CacheManager:
         # phrase "alias lookup unavailable" honestly (empty vs unavailable).
         return self._map_outcome("get_canonical_for_alias", outcome, None)
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, Any] | None:
+    def get_type_alias_info(self, type_name: str) -> dict[str, JsonValue] | None:
         """
         Get high-level information for a known type alias from the cache.
 
@@ -1062,9 +1069,12 @@ class CacheManager:
             "get_type_alias_info", lambda: self.backend.get_type_alias_info(type_name)
         )
         # Same empty-vs-unavailable rule as get_canonical_for_alias.
-        return self._map_outcome("get_type_alias_info", outcome, None)
+        return cast(
+            "dict[str, JsonValue] | None",
+            self._map_outcome("get_type_alias_info", outcome, None),
+        )
 
-    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, Any]]:
+    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, JsonValue]]:
         """
         Get detailed records for a list of alias names from the cache.
 
@@ -1074,7 +1084,10 @@ class CacheManager:
         outcome = self._safe_backend_call(
             "get_type_alias_details", lambda: self.backend.get_type_alias_details(alias_names)
         )
-        return self._map_outcome("get_type_alias_details", outcome, [])
+        return cast(
+            list[dict[str, JsonValue]],
+            self._map_outcome("get_type_alias_details", outcome, []),
+        )
 
     def get_all_alias_mappings(self) -> dict[str, str]:
         """

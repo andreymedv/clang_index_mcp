@@ -9,7 +9,7 @@ Provides helpers to eliminate boilerplate in tool handlers:
 import asyncio
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Protocol, cast
 
 from mcp.types import TextContent
 
@@ -18,14 +18,22 @@ from ..query_policy import _create_search_result, _parse_search_scope
 from ..state_manager import EnhancedQueryResult
 from .resilience import attach_collection_degraded_note, consume_alias_degradation
 
+from ..._core.type_aliases import JsonValue
+
+
+class AnalyzerSearchMethod(Protocol):
+    """Search analyzer method invoked with the project_only scope flag."""
+
+    def __call__(self, project_only: bool) -> object: ...
+
 
 async def execute_analyzer_search(
-    arguments: dict[str, Any],
-    analyzer_method: Callable,
+    arguments: object,
+    analyzer_method: AnalyzerSearchMethod,
     tool_name: str,
     max_results: int | None = None,
     use_tool_execution_context: bool = True,
-    next_steps_func: Callable | None = None,
+    next_steps_func: Callable[..., list[str]] | None = None,
 ) -> list[TextContent]:
     """Execute a search-style analyzer method and return enhanced results.
 
@@ -71,7 +79,7 @@ async def execute_analyzer_search(
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
-    project_only = _parse_search_scope(arguments)
+    project_only = _parse_search_scope(cast(dict[str, JsonValue], arguments))
 
     # Execute analyzer method
     if use_tool_execution_context:
@@ -97,7 +105,7 @@ async def execute_analyzer_search(
 
     # Wrap with metadata
     enhanced_result = _create_search_result(
-        results, ctx.state_manager, tool_name, max_results, total_count, fallback
+        cast(JsonValue, results), ctx.state_manager, tool_name, max_results, total_count, fallback
     )
 
     # Add next steps if provided and results exist
@@ -112,11 +120,11 @@ async def execute_analyzer_search(
 
 
 async def execute_analyzer_query(
-    arguments: dict[str, Any],
-    analyzer_method: Callable,
+    arguments: object,
+    analyzer_method: Callable[..., dict[str, JsonValue] | None],
     tool_name: str,
-    next_steps_func: Callable | None = None,
-    result_transform_func: Callable | None = None,
+    next_steps_func: Callable[..., list[str]] | None = None,
+    result_transform_func: Callable[..., dict[str, JsonValue] | None] | None = None,
 ) -> list[TextContent]:
     """Execute a simple query-style analyzer method and return enhanced result.
 

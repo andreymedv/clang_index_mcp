@@ -3,23 +3,63 @@
 import asyncio
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Literal, Protocol, TypedDict, TypeVar, cast, overload
+from typing_extensions import NotRequired
 
 from mcp.types import TextContent
 
+from ..._core.type_aliases import JsonValue
 from ..context import ctx
 from ..query_policy import _create_search_result, _parse_search_scope
 from ..response_formatters import suggestions
 from .resilience import guard_tool_handler
 
+_T = TypeVar("_T")
+
+
+class CallGraphArguments(Protocol):
+    """Tool arguments accessed by the call-graph handlers."""
+
+    def __getitem__(self, key: str, /) -> str: ...
+
+    @overload
+    def get(self, key: Literal["max_results"], default: None = None, /) -> int | None: ...
+    @overload
+    def get(self, key: str, /) -> object: ...
+    @overload
+    def get(self, key: str, default: _T, /) -> _T: ...
+
+
+class DictLike(Protocol):
+    """Dict-like result payload returned by analyzer call-graph methods."""
+
+    def get(self, key: str, default: _T, /) -> JsonValue | _T: ...
+    def pop(self, key: str, default: _T, /) -> JsonValue | _T: ...
+    def copy(self) -> dict[str, JsonValue]: ...
+    def __setitem__(self, key: str, value: JsonValue, /) -> None: ...
+
+
+class CallSitesResult(TypedDict):
+    """get_call_sites response payload."""
+
+    call_sites: list[dict[str, JsonValue]]
+    metadata: NotRequired[dict[str, list[str]]]
+
+
+class CallPathResult(TypedDict):
+    """get_call_path response payload."""
+
+    paths: list[list[str]]
+    metadata: NotRequired[dict[str, list[str]]]
+
 
 async def _handle_call_graph_query(
-    arguments: dict[str, Any],
-    analyzer_method: Callable,
+    arguments: CallGraphArguments,
+    analyzer_method: Callable[..., DictLike],
     result_key: str,
     tool_name: str,
     entity_name: str,
-    suggestion_func: Callable,
+    suggestion_func: Callable[..., list[str]],
 ) -> list[TextContent]:
     """Generic handler for call graph queries (incoming/outgoing calls).
 
@@ -36,8 +76,8 @@ async def _handle_call_graph_query(
     loop = asyncio.get_event_loop()
     function_name = str(arguments["function_name"])
     class_name = str(arguments.get("class_name", ""))
-    max_results = arguments.get("max_results", None)
-    project_only = _parse_search_scope(arguments)
+    max_results: int | None = arguments.get("max_results", None)
+    project_only = _parse_search_scope(cast(dict[str, JsonValue], cast(object, arguments)))
 
     # Run synchronous method in executor to avoid blocking event loop
     results = await loop.run_in_executor(
@@ -46,7 +86,9 @@ async def _handle_call_graph_query(
     )
 
     # Extract result list and internal flags
-    result_list = results.get(result_key, []) if isinstance(results, dict) else []
+    result_list = cast(
+        list[JsonValue], results.get(result_key, []) if isinstance(results, dict) else []
+    )
     function_found = results.pop("_function_found", False) if isinstance(results, dict) else False
     has_any_in_graph = (
         results.pop("_has_any_in_graph", False) if isinstance(results, dict) else False
@@ -63,11 +105,11 @@ async def _handle_call_graph_query(
             lambda: analyzer_method(function_name, class_name, project_only=False),
         )
         # Strip internal flags from expanded results
-        expanded.pop("_function_found", None)
-        expanded.pop("_has_any_in_graph", None)
-        expanded.pop("_target_qualified_name", None)
+        _ = expanded.pop("_function_found", None)
+        _ = expanded.pop("_has_any_in_graph", None)
+        _ = expanded.pop("_target_qualified_name", None)
         results = expanded
-        result_list = results.get(result_key, [])
+        result_list = cast(list[JsonValue], results.get(result_key, []))
         ext_count = len(result_list)
         search_note = (
             f"Project-only search yielded 0 results. "
@@ -104,7 +146,10 @@ async def _handle_call_graph_query(
     )
 
     # Merge metadata into results dict
-    output = results.copy() if isinstance(results, dict) else {result_key: results}
+    output = cast(
+        dict[str, JsonValue],
+        results.copy() if isinstance(results, dict) else {result_key: results},
+    )
     enhanced_dict = enhanced_result.to_dict()
     if "metadata" in enhanced_dict:
         output["metadata"] = enhanced_dict["metadata"]
@@ -114,7 +159,7 @@ async def _handle_call_graph_query(
 
 
 @guard_tool_handler("find_incoming_calls")
-async def _handle_find_incoming_calls(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_find_incoming_calls(arguments: CallGraphArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await _handle_call_graph_query(
@@ -128,7 +173,7 @@ async def _handle_find_incoming_calls(arguments: dict[str, Any]) -> list[TextCon
 
 
 @guard_tool_handler("get_outgoing_calls")
-async def _handle_get_outgoing_calls(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_get_outgoing_calls(arguments: CallGraphArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await _handle_call_graph_query(
@@ -142,7 +187,7 @@ async def _handle_get_outgoing_calls(arguments: dict[str, Any]) -> list[TextCont
 
 
 @guard_tool_handler("get_call_sites")
-async def _handle_get_call_sites(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_get_call_sites(arguments: CallGraphArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
@@ -152,7 +197,7 @@ async def _handle_get_call_sites(arguments: dict[str, Any]) -> list[TextContent]
     call_sites = await loop.run_in_executor(
         None, lambda: analyzer.get_call_sites(function_name, class_name)
     )
-    output_sites: dict[str, Any] = {"call_sites": call_sites}
+    output_sites: CallSitesResult = {"call_sites": call_sites}
     if not call_sites:
         output_sites["metadata"] = {
             "suggestions": suggestions.for_get_call_sites_empty(function_name, class_name),
@@ -161,7 +206,7 @@ async def _handle_get_call_sites(arguments: dict[str, Any]) -> list[TextContent]
 
 
 @guard_tool_handler("get_call_path")
-async def _handle_get_call_path(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_get_call_path(arguments: CallGraphArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
@@ -173,7 +218,7 @@ async def _handle_get_call_path(arguments: dict[str, Any]) -> list[TextContent]:
         paths = await loop.run_in_executor(
             None, lambda: analyzer.get_call_path(from_function, to_function, max_depth)
         )
-    output_paths: dict[str, Any] = {"paths": paths}
+    output_paths: CallPathResult = {"paths": paths}
     if not paths:
         output_paths["metadata"] = {
             "suggestions": suggestions.for_get_call_path_empty(

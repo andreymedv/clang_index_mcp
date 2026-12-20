@@ -101,10 +101,12 @@ work from growing the import graph:
 - Prefer a **local `Protocol`** over importing an internal class purely for
   annotations — a local protocol adds no edge at all.
 - Type-only cross-module imports go under `if TYPE_CHECKING:`.
-- The recursive JSON type is duplicated per module on purpose
-  (`type JsonValue = dict[str, JsonValue] | list[JsonValue] | str | int | float
-  | bool | None`) so payload-carrying modules stay decoupled; do not "fix" the
-  duplication by importing one canonical alias across packages.
+- The canonical recursive JSON type lives in `clang_index_mcp/_core/type_aliases.py`
+  and is imported from there (`from ._core.type_aliases import JsonValue`);
+  never redefine it locally. Exception: a module that must accept payloads the
+  strict alias cannot express (e.g. `list[str]` values blocked by `list`
+  invariance) may declare a deliberately looser local alias under a **different**
+  name with a comment — see `_mcp/tool_handlers/resilience.py::ObjectPayload`.
 
 ### Verifying a change
 

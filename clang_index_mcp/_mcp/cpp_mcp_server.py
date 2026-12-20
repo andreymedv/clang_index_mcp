@@ -9,7 +9,9 @@ import asyncio
 import json
 import os
 import sys
-from typing import Any, cast
+from collections.abc import Awaitable, Callable, Iterable
+from typing import NoReturn, Protocol, TypedDict, cast
+from typing_extensions import NotRequired
 
 # Import diagnostics early
 try:
@@ -26,6 +28,10 @@ except ImportError:
 from mcp.server import Server
 from mcp.types import CallToolResult, TextContent, Tool
 
+from .._core.type_aliases import JsonValue
+from .._persistence.cache_orchestrator import CacheOrchestrator
+from .._symbols.symbol_index_store import SymbolIndexStore
+
 from . import consolidated_tools  # noqa: F401
 from .tool_registry import ToolRegistry
 
@@ -38,7 +44,7 @@ except ImportError:
     )
 
 
-def find_and_configure_libclang():
+def find_and_configure_libclang() -> bool:
     """Backwards-compatible wrapper around shared libclang setup."""
     return configure_libclang()
 
@@ -82,6 +88,29 @@ from .tool_handlers.resilience import (  # noqa: E402
     tool_error_result,
 )
 
+
+class TextBlock(Protocol):
+    """Text content block inside a tool result."""
+
+    text: str
+
+
+class PromotableResult(Protocol):
+    """Tool result that can carry an isError flag or index into content blocks."""
+
+    isError: bool
+
+    def __getitem__(self, index: int) -> TextBlock: ...
+
+
+class SavedSession(TypedDict):
+    """Persisted session data including the config file it was started from."""
+
+    config_file: str
+    last_accessed: NotRequired[str]
+    version: NotRequired[str]
+
+
 # Initialize analyzer
 PROJECT_ROOT = os.environ.get("CPP_PROJECT_ROOT", None)
 
@@ -114,12 +143,12 @@ def _count_results_from_text(result_text: str) -> int:
     return 0
 
 
-def _try_log_tool_call(name: str, arguments: dict[str, Any], result: Any) -> None:
+def _try_log_tool_call(name: str, arguments: dict[str, JsonValue], result: object) -> None:
     """Log a tool call for telemetry. Never raises."""
     try:
         if ctx.tool_call_logger is None or not ctx.tool_call_logger.enabled:
             return
-        text = result_text(result)
+        text = result_text(cast(Iterable[TextContent] | CallToolResult | None, result))
         result_count = _count_results_from_text(text)
         ctx.tool_call_logger.log_tool_call(
             name, arguments, result_count, text, analyzer=ctx.analyzer
@@ -128,7 +157,7 @@ def _try_log_tool_call(name: str, arguments: dict[str, Any], result: Any) -> Non
         pass  # Telemetry must never break tool calls
 
 
-def _promote_error_payload(result: Any, name: str) -> Any:
+def _promote_error_payload(result: PromotableResult, name: str) -> object:
     """Turn a handler error payload into an MCP isError CallToolResult."""
     if isinstance(result, CallToolResult) or not is_error_result(result):
         return result
@@ -145,11 +174,13 @@ def _promote_error_payload(result: Any, name: str) -> Any:
 
 
 @server.call_tool()
-async def call_tool(name: str, arguments: dict[str, Any]) -> Any:
+async def call_tool(name: str, arguments: dict[str, JsonValue]) -> object:
     try:
-        result = await ToolRegistry.call_tool("handle_tool_call_b", name, arguments)
+        result: PromotableResult = await ToolRegistry.call_tool(
+            "handle_tool_call_b", name, arguments
+        )
     except Exception as e:
-        result = tool_error_result(f"Internal error in tool '{name}': {e}", tool_name=name)
+        result = cast(PromotableResult, tool_error_result(f"Internal error in tool '{name}': {e}"))
     _try_log_tool_call(name, arguments, result)
     # Promote well-formed error payloads to MCP isError CallToolResult at the
     # protocol boundary; success paths stay list[TextContent].
@@ -166,6 +197,7 @@ from .tool_handlers.call_graph_tools import (  # noqa: E402
 )
 from .tool_handlers.hierarchy_tools import _handle_get_class_hierarchy  # noqa: E402
 from .tool_handlers.project_tools import (  # noqa: E402
+    ProjectArguments,
     _handle_check_system_status,
     _handle_refresh_project,
     _handle_set_project_directory,
@@ -189,7 +221,7 @@ from .tool_handlers.transport_tools import (  # noqa: E402
 
 # Handlers for query tools, keyed by the names single-sourced in
 # query_policy.QUERY_TOOL_NAMES (consulted below when building the dispatch table).
-_QUERY_HANDLERS = {
+_QUERY_HANDLERS: dict[str, Callable[..., Awaitable[list[TextContent]]]] = {
     "search_classes": _handle_search_classes,
     "search_functions": _handle_search_functions,
     "get_class_info": _handle_get_class_info,
@@ -204,7 +236,7 @@ _QUERY_HANDLERS = {
 }
 
 # Tools dispatched without the query-readiness gate (see query_policy).
-_UNGATED_HANDLERS = {
+_UNGATED_HANDLERS: dict[str, Callable[..., Awaitable[list[TextContent]]]] = {
     "refresh_project": _handle_refresh_project,
     "check_system_status": _handle_check_system_status,
     "wait_for_indexing": _handle_wait_for_indexing,
@@ -212,12 +244,12 @@ _UNGATED_HANDLERS = {
 
 
 @guard_tool_handler("tool_dispatch")
-async def _handle_tool_call(name: str, arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_tool_call(name: str, arguments: dict[str, JsonValue]) -> list[TextContent]:
     # 1. Management tools (handle their own state checks)
     if name == "set_project_directory":
-        return await _handle_set_project_directory(arguments)
+        return await _handle_set_project_directory(cast(ProjectArguments, arguments))
     if name == "check_system_status":
-        return await _handle_check_system_status(arguments)
+        return await _handle_check_system_status(cast(ProjectArguments, arguments))
 
     # 2. Check tool readiness
     error_response = _check_tool_readiness(name)
@@ -229,7 +261,7 @@ async def _handle_tool_call(name: str, arguments: dict[str, Any]) -> list[TextCo
     handlers.update(_UNGATED_HANDLERS)
 
     if name in handlers:
-        return await handlers[name](arguments)
+        return await handlers[name](cast(dict[str, NoReturn], arguments))
 
     return tool_error_content(
         f"Unknown tool: {name}",
@@ -242,7 +274,7 @@ async def _handle_tool_call(name: str, arguments: dict[str, Any]) -> list[TextCo
 ToolRegistry.register("_handle_tool_call", _handle_tool_call)
 
 
-def _try_resume_session(saved_session):
+def _try_resume_session(saved_session: SavedSession):
     """Attempt to resume a saved session and return initialized components."""
     config_file = saved_session.get("config_file")
 
@@ -256,11 +288,11 @@ def _try_resume_session(saved_session):
         new_analyzer = CppAnalyzer(project_path, config_file=config_file)
         new_background_indexer = BackgroundIndexer(new_analyzer, ctx.state_manager)
 
-        cache_loaded = new_analyzer.context.cache_orchestrator.load_cache()
+        cache_loaded = cast(CacheOrchestrator, new_analyzer.context.cache_orchestrator).load_cache()
         if cache_loaded:
             diagnostics.info(
-                f"Session restored from cache: {new_analyzer.context.symbol_store.class_name_count()} classes, "
-                f"{new_analyzer.context.symbol_store.function_name_count()} functions"
+                f"Session restored from cache: {cast(SymbolIndexStore, new_analyzer.context.symbol_store).class_name_count()} classes, "
+                f"{cast(SymbolIndexStore, new_analyzer.context.symbol_store).function_name_count()} functions"
             )
             ctx.state_manager.transition_to(AnalyzerState.INDEXED)
             return new_analyzer, new_background_indexer, True
