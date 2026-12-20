@@ -96,8 +96,14 @@ test-installation: ## Test installation and basic functionality
 
 lint: ## Run linting checks (flake8)
 	@echo "$(BLUE)Running linting checks...$(NC)"
-	$(PYTHON) -m flake8 clang_index_mcp/ --max-line-length=100 --select=C90,E,F,W --ignore=E501,W503,E203 --max-complexity=10
-	$(PYTHON) -m flake8 scripts/ --exclude=scripts/archived/ --max-line-length=100 --select=E,F,W --ignore=E501,W503,E203
+# E704/W504: flake8 default-ignores both, but an explicit --select above disables
+# default ignores, so they must be listed here (kept in sync with .pre-commit-config.yaml).
+# E704 conflicts with black, which collapses `...` stub bodies (Protocol/@overload)
+# into one-liners, while basedpyright rejects `pass` bodies via reportReturnType:
+# one-line `...` is the only style all three tools accept. W504 (and W503) are
+# formatting decisions owned by black.
+	$(PYTHON) -m flake8 clang_index_mcp/ --max-line-length=100 --select=C90,E,F,W --extend-ignore=E501,W503,E203,E704,W504 --max-complexity=10
+	$(PYTHON) -m flake8 scripts/ --exclude=scripts/archived/ --max-line-length=100 --select=E,F,W --extend-ignore=E501,W503,E203,E704,W504
 	@echo "$(GREEN)Linting complete!$(NC)"
 
 format: ## Format code with black
