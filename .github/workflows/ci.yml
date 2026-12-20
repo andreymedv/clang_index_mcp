@@ -58,6 +58,11 @@ jobs:
           pip install -r requirements.txt
           pip install .[dev]
 
+      - name: Point libclang discovery at the pip-bundled library
+        run: |
+          NATIVE_DIR=$(python -c 'import clang, pathlib; print(pathlib.Path(clang.__file__).resolve().parent / "native")')
+          echo "LIBCLANG_PATH=$NATIVE_DIR" >> "$GITHUB_ENV"
+
       - name: Run tests
         run: make test-fast
 
