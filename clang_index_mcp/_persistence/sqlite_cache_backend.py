@@ -7,8 +7,15 @@ import sys
 import time
 from pathlib import Path
 from types import TracebackType
+from typing import cast
 
 from .._core.type_aliases import JsonValue
+from .._indexing.ports.cache_backend import (
+    CachePayload,
+    FileCacheData,
+    TypeAliasDetail,
+    TypeAliasInfo,
+)
 from .._persistence import type_alias_repository
 from .._persistence.repositories.call_site_repository import CallSiteRepository
 from .._persistence.repositories.file_metadata_repository import FileMetadataRepository
@@ -19,7 +26,7 @@ from .._persistence.repositories.maintenance_service import (
     SymbolStats,
 )
 from .._persistence.repositories.symbol_repository import SymbolRepository
-from .._symbols.model import SymbolInfo
+from .._symbols.model import CallSiteDict, SymbolInfo
 from .._symbols.ports.parser import TypeAliasRecord
 
 # Handle both package and script imports
@@ -784,7 +791,7 @@ class SqliteCacheBackend:
         config_file_mtime: float | None = None,
         compile_commands_path: Path | None = None,
         compile_commands_mtime: float | None = None,
-    ) -> dict[str, object] | None:
+    ) -> CachePayload | None:
         """
         Load cache from SQLite if valid (CacheBackend protocol method).
 
@@ -893,7 +900,7 @@ class SqliteCacheBackend:
 
     def load_file_cache(
         self, file_path: str, current_hash: str, compile_args_hash: str | None = None
-    ) -> dict[str, object] | None:
+    ) -> FileCacheData | None:
         """
         Load cached data for a file if hash matches (CacheBackend protocol method).
 
@@ -922,12 +929,21 @@ class SqliteCacheBackend:
             # Load symbols for this file
             symbols = self.search_symbols_by_file(file_path)
 
-            return {
-                "symbols": symbols,
-                "success": metadata.get("success", True),
-                "error_message": metadata.get("error_message"),
-                "retry_count": metadata.get("retry_count", 0),
-            }
+            # Boundary cast (double-hop, documented): the metadata row is typed
+            # dict[str, JsonValue] at its owner; the payload keys are the
+            # normalized file_metadata columns (schema v1.0 defaults applied).
+            return cast(
+                "FileCacheData",
+                cast(
+                    object,
+                    {
+                        "symbols": symbols,
+                        "success": metadata.get("success", True),
+                        "error_message": metadata.get("error_message"),
+                        "retry_count": metadata.get("retry_count", 0),
+                    },
+                ),
+            )
 
         except Exception as e:
             diagnostics.error(f"Failed to load file cache for {file_path}: {e}")
@@ -963,21 +979,21 @@ class SqliteCacheBackend:
 
     # Phase 3: Call Sites Methods (v8.0)
 
-    def save_call_sites_batch(self, call_sites: list[dict[str, object]]) -> int:
+    def save_call_sites_batch(self, call_sites: list[CallSiteDict]) -> int:
         self._ensure_connected()
         return self._call_site_repo.save_call_sites_batch(call_sites)
 
-    def get_call_sites_for_caller(self, caller_usr: str) -> list[dict[str, object]]:
+    def get_call_sites_for_caller(self, caller_usr: str) -> list[CallSiteDict]:
         self._ensure_connected()
         return self._call_site_repo.get_call_sites_for_caller(caller_usr)
 
-    def get_call_sites_for_callee(self, callee_usr: str) -> list[dict[str, object]]:
+    def get_call_sites_for_callee(self, callee_usr: str) -> list[CallSiteDict]:
         self._ensure_connected()
         return self._call_site_repo.get_call_sites_for_callee(callee_usr)
 
     def get_template_mediated_call_sites(
         self, caller_usrs: list[str], callee_usr: str
-    ) -> list[dict[str, object]]:
+    ) -> list[CallSiteDict]:
         self._ensure_connected()
         return self._call_site_repo.get_template_mediated_call_sites(caller_usrs, callee_usr)
 
@@ -989,7 +1005,7 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return self._call_site_repo.delete_call_sites_by_usr(usr)
 
-    def load_all_call_sites(self) -> list[dict[str, object]]:
+    def load_all_call_sites(self) -> list[CallSiteDict]:
         self._ensure_connected()
         return self._call_site_repo.load_all_call_sites()
 
@@ -1012,15 +1028,25 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return type_alias_repository.get_canonical_for_alias(self._conn, alias_name)
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, object] | None:
+    def get_type_alias_info(self, type_name: str) -> TypeAliasInfo | None:
         """Get high-level info for a known alias from the type_aliases table."""
         self._ensure_connected()
-        return type_alias_repository.get_type_alias_info(self._conn, type_name)
+        # Boundary cast (single, documented): the row mapper lives in
+        # type_alias_repository (outside this change-set) and returns the
+        # known row keys as dict[str, object].
+        return cast(
+            "TypeAliasInfo | None",
+            type_alias_repository.get_type_alias_info(self._conn, type_name),
+        )
 
-    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, object]]:
+    def get_type_alias_details(self, alias_names: list[str]) -> list[TypeAliasDetail]:
         """Get detailed records from the type_aliases table for a list of alias names."""
         self._ensure_connected()
-        return type_alias_repository.get_type_alias_details(self._conn, alias_names)
+        # Boundary cast (single, documented): see get_type_alias_info.
+        return cast(
+            "list[TypeAliasDetail]",
+            type_alias_repository.get_type_alias_details(self._conn, alias_names),
+        )
 
     def get_all_cached_file_paths(self) -> set[str]:
         self._ensure_connected()

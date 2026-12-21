@@ -10,9 +10,9 @@ from typing import Protocol, cast
 
 from .._core import diagnostics
 from .._persistence.cache_manager import CacheManager
-from .._search.call_graph import CallGraphAnalyzer, CallSite, CallSiteBackend
+from .._search.call_graph import CallGraphAnalyzer, CallSite
 from .._search.dependency_graph import DependencyGraphBuilder
-from .._symbols.model import SymbolInfo, build_location_objects, omit_empty
+from .._symbols.model import CallSiteDict, SymbolInfo, build_location_objects, omit_empty
 from .._symbols.ports.parser import CallSiteRecord
 from .._symbols.usr_decoder import usr_to_display_name
 
@@ -85,9 +85,7 @@ class CallGraphService:
 
     def setup_cache_backend(self) -> None:
         """Wire the call graph analyzer to the SQLite cache backend."""
-        self.call_graph_analyzer.cache_backend = cast(
-            CallSiteBackend, cast(object, self.cache_manager.backend)
-        )
+        self.call_graph_analyzer.cache_backend = self.cache_manager.backend
 
     # ------------------------------------------------------------------
     # Call site streaming (used during indexing)
@@ -103,7 +101,7 @@ class CallGraphService:
 
         self.call_graph_analyzer.process_call_buffer(calls_buffer)
 
-    def stream_call_sites(self, file_path: str, call_sites: list[dict[str, object]]) -> None:
+    def stream_call_sites(self, file_path: str, call_sites: list[CallSiteDict]) -> None:
         """Stream call sites to SQLite and update in-memory call graph."""
         diagnostics.debug(f"Streaming {len(call_sites)} call sites from {file_path} to SQLite")
         cache_manager = self.cache_manager
@@ -113,11 +111,11 @@ class CallGraphService:
 
         for cs_dict in call_sites:
             self.call_graph_analyzer.add_call(
-                cast(str, cs_dict["caller_usr"]),
-                cast(str, cs_dict["callee_usr"]),
-                cast(str, cs_dict["file"]),
-                cast(int, cs_dict["line"]),
-                cast(int | None, cs_dict.get("column")),
+                cs_dict["caller_usr"],
+                cs_dict["callee_usr"],
+                cs_dict["file"],
+                cs_dict["line"],
+                cs_dict.get("column"),
                 store_call_site=False,
             )
 

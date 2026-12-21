@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Callable, Literal, Optional, TypeVar, cast
 
 from .._core.error_tracking import operation_class
 from .._core.type_aliases import JsonValue
-from .._indexing.ports.cache_backend import CacheBackend
+from .._indexing.ports.cache_backend import CacheBackend, CachePayload, FileCacheData
 from .._persistence.cache_validation_context import CacheValidationContext
 from .._persistence.degradation import (
     DEFAULT_COOLDOWN_SECONDS,
@@ -626,7 +626,7 @@ class CacheManager:
         compile_commands_path: Path | None = None,
         compile_commands_mtime: float | None = None,
         validation_context: CacheValidationContext | None = None,
-    ) -> dict[str, object] | None:
+    ) -> CachePayload | None:
         """Load cache if it exists and is valid, checking for configuration changes"""
         if validation_context is not None:
             config_file_path = validation_context.config_file_path
@@ -678,7 +678,7 @@ class CacheManager:
 
     def load_file_cache(
         self, file_path: str, current_hash: str, compile_args_hash: str | None = None
-    ) -> dict[str, object] | None:
+    ) -> FileCacheData | None:
         """Load cached data for a file if hash matches"""
         outcome = self._safe_backend_call(
             "load_file_cache",

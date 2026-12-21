@@ -21,7 +21,7 @@ from .cache_writer import (
 if TYPE_CHECKING:
     from .._persistence.cache_orchestrator import CacheOrchestrator
     from .._search.call_graph_service import CallGraphService
-    from .._symbols.model import SymbolInfo
+    from .._symbols.model import CallSiteDict, SymbolInfo
     from .._symbols.symbol_index_store import SymbolIndexStore
 
 WorkerResult: TypeAlias = tuple[
@@ -43,7 +43,7 @@ _MergedWorkerResult: TypeAlias = tuple[
     bool,
     bool,
     list["SymbolInfo"],
-    list[dict[str, object]],
+    list["CallSiteDict"],
     dict[str, str],
     str,
     str,
