@@ -5,20 +5,15 @@ These utilities detect changes between two snapshots of compile commands and
 manage per-file argument hashes stored in an optional cache backend.
 """
 
-from typing import Any
-
 # Handle both package and script imports
 try:
     from .._core import diagnostics
     from .._core.file_utils import hash_compile_args
-except ImportError:
-    import diagnostics  # type: ignore[no-redef]
-    from file_utils import hash_compile_args  # type: ignore[no-redef]
-
-try:
     from .._indexing.ports.cache_backend import CacheBackend
 except ImportError:
-    CacheBackend = Any  # type: ignore[misc,assignment]
+    import diagnostics  # type: ignore[no-redef]
+    from _indexing.ports.cache_backend import CacheBackend  # type: ignore[no-redef]
+    from file_utils import hash_compile_args  # type: ignore[no-redef]
 
 
 def compute_commands_diff(

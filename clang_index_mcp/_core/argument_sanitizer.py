@@ -7,13 +7,41 @@ arguments to ensure compatibility with libclang's programmatic interface.
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
+from typing_extensions import NotRequired
 
 # Handle both package and script imports
 try:
     from .._core import diagnostics
 except ImportError:
     import diagnostics  # type: ignore[no-redef]
+
+
+class SanitizationCondition(TypedDict):
+    """Condition attached to an xclang_conditional_sequence rule."""
+
+    arg_index: NotRequired[int]
+    contains: NotRequired[list[str]]
+
+
+class SanitizationRule(TypedDict):
+    """A single sanitization rule loaded from JSON."""
+
+    type: NotRequired[str]
+    patterns: NotRequired[list[str]]
+    pattern: NotRequired[str]
+    sequence: NotRequired[list[str]]
+    condition: NotRequired[SanitizationCondition]
+    id: NotRequired[str]
+    description: NotRequired[str]
+
+
+class RulesInfo(TypedDict):
+    """Summary of the loaded sanitization rules."""
+
+    version: str
+    rule_count: int
+    rules: list[dict[str, str]]
 
 
 class ArgumentSanitizer:
@@ -27,7 +55,7 @@ class ArgumentSanitizer:
             rules_file: Path to default rules JSON file (uses built-in if None)
             custom_rules_file: Path to optional custom rules file to extend defaults
         """
-        self.rules: list[dict[str, Any]] = []
+        self.rules: list[SanitizationRule] = []
         self.rules_version = "unknown"
 
         # Load default rules
@@ -139,14 +167,14 @@ class ArgumentSanitizer:
 
         return 0  # No rule matched
 
-    def _apply_exact_match(self, arg: str, rule: dict[str, Any]) -> int:
+    def _apply_exact_match(self, arg: str, rule: SanitizationRule) -> int:
         """Apply exact_match rule."""
         patterns = rule.get("patterns", [])
         if arg in patterns:
             return 1  # Remove this argument
         return 0
 
-    def _apply_prefix_match(self, arg: str, rule: dict[str, Any]) -> int:
+    def _apply_prefix_match(self, arg: str, rule: SanitizationRule) -> int:
         """Apply prefix_match rule."""
         patterns = rule.get("patterns", [])
         for pattern in patterns:
@@ -155,7 +183,7 @@ class ArgumentSanitizer:
         return 0
 
     def _apply_flag_with_optional_value(
-        self, args: list[str], index: int, rule: dict[str, Any]
+        self, args: list[str], index: int, rule: SanitizationRule
     ) -> int:
         """Apply flag_with_optional_value rule."""
         pattern = rule.get("pattern")
@@ -168,7 +196,7 @@ class ArgumentSanitizer:
         else:
             return 1  # Remove just the flag
 
-    def _apply_xclang_sequence(self, args: list[str], index: int, rule: dict[str, Any]) -> int:
+    def _apply_xclang_sequence(self, args: list[str], index: int, rule: SanitizationRule) -> int:
         """Apply xclang_sequence rule."""
         if args[index] != "-Xclang":
             return 0
@@ -193,7 +221,7 @@ class ArgumentSanitizer:
         return len(sequence)
 
     def _apply_xclang_conditional_sequence(
-        self, args: list[str], index: int, rule: dict[str, Any]
+        self, args: list[str], index: int, rule: SanitizationRule
     ) -> int:
         """Apply xclang_conditional_sequence rule."""
         if args[index] != "-Xclang":
@@ -231,7 +259,7 @@ class ArgumentSanitizer:
         return 0
 
     def _apply_xclang_option_with_value(
-        self, args: list[str], index: int, rule: dict[str, Any]
+        self, args: list[str], index: int, rule: SanitizationRule
     ) -> int:
         """Apply xclang_option_with_value rule."""
         if args[index] != "-Xclang":
@@ -253,7 +281,7 @@ class ArgumentSanitizer:
 
         return 0
 
-    def get_rules_info(self) -> dict[str, Any]:
+    def get_rules_info(self) -> RulesInfo:
         """Get information about loaded rules."""
         return {
             "version": self.rules_version,

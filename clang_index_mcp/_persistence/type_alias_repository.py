@@ -6,7 +6,6 @@ persistence layer.
 
 import json
 import sqlite3
-from typing import Any
 
 from .._core import diagnostics
 from .._symbols.ports.parser import TypeAliasRecord
@@ -101,7 +100,7 @@ def get_canonical_for_alias(conn: sqlite3.Connection, alias_name: str) -> str | 
         return None
 
 
-def get_type_alias_info(conn: sqlite3.Connection, type_name: str) -> dict[str, Any] | None:
+def get_type_alias_info(conn: sqlite3.Connection, type_name: str) -> dict[str, object] | None:
     """Get high-level info for a known alias from the type_aliases table."""
     try:
         cursor = conn.execute(
@@ -138,9 +137,9 @@ def get_type_alias_info(conn: sqlite3.Connection, type_name: str) -> dict[str, A
 
 def get_type_alias_details(
     conn: sqlite3.Connection, alias_names: list[str]
-) -> list[dict[str, Any]]:
+) -> list[dict[str, object]]:
     """Get detailed records from the type_aliases table for a list of alias names."""
-    unique_aliases: dict[str, dict[str, Any]] = {}
+    unique_aliases: dict[str, dict[str, object]] = {}
     try:
         for alias_name in alias_names:
             cursor = conn.execute(

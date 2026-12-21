@@ -2,10 +2,11 @@
 
 import asyncio
 import json
-from typing import Any
+from typing import Literal, Protocol, TypeVar, overload
 
 from mcp.types import TextContent
 
+from ..._core.type_aliases import JsonValue
 from ..context import ctx
 from ..query_policy import _create_search_result
 from ..response_formatters import suggestions
@@ -16,9 +17,31 @@ from .resilience import (
     guard_tool_handler,
 )
 
+_T = TypeVar("_T")
+
+
+class SearchArguments(Protocol):
+    """Tool arguments accessed by the search handlers."""
+
+    def __getitem__(self, key: str, /) -> str: ...
+
+    @overload
+    def get(self, key: Literal["max_results"], default: None = None, /) -> int | None: ...
+    @overload
+    def get(self, key: Literal["symbol_types"], /) -> list[str] | None: ...
+
+    @overload
+    def get(
+        self, key: Literal["file_name", "namespace", "class_name", "signature_pattern"], /
+    ) -> str | None: ...
+    @overload
+    def get(self, key: str, /) -> object: ...
+    @overload
+    def get(self, key: str, default: _T, /) -> _T: ...
+
 
 @guard_tool_handler("search_classes")
-async def _handle_search_classes(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_search_classes(arguments: SearchArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
@@ -33,17 +56,19 @@ async def _handle_search_classes(arguments: dict[str, Any]) -> list[TextContent]
         ),
         tool_name="search_classes",
         max_results=arguments.get("max_results"),
-        next_steps_func=lambda results, **kw: suggestions.for_search_classes(
-            results,
-            pattern=kw.get("arguments", {}).get("symbol_name"),
-            file_name=kw.get("arguments", {}).get("file_name"),
-            namespace=kw.get("arguments", {}).get("namespace"),
+        next_steps_func=lambda results, **kw: (
+            suggestions.for_search_classes(
+                results,
+                pattern=kw.get("arguments", {}).get("symbol_name"),
+                file_name=kw.get("arguments", {}).get("file_name"),
+                namespace=kw.get("arguments", {}).get("namespace"),
+            )
         ),
     )
 
 
 @guard_tool_handler("search_functions")
-async def _handle_search_functions(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_search_functions(arguments: SearchArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
@@ -60,24 +85,32 @@ async def _handle_search_functions(arguments: dict[str, Any]) -> list[TextConten
         ),
         tool_name="search_functions",
         max_results=arguments.get("max_results"),
-        next_steps_func=lambda results, **kw: suggestions.for_search_functions(results),
+        next_steps_func=lambda results, **kw: (
+            suggestions.for_search_functions(
+                results,
+            )
+        ),
     )
 
 
 @guard_tool_handler("get_class_info")
-async def _handle_get_class_info(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_get_class_info(arguments: SearchArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_query(
         arguments=arguments,
         analyzer_method=lambda: analyzer.get_class_info(str(arguments["class_name"])),
         tool_name="get_class_info",
-        next_steps_func=lambda result, args: suggestions.for_get_class_info(result),
+        next_steps_func=lambda result, args: (
+            suggestions.for_get_class_info(
+                result,
+            )
+        ),
     )
 
 
 @guard_tool_handler("get_type_alias_info")
-async def _handle_get_type_alias_info(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_get_type_alias_info(arguments: SearchArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     type_name = str(arguments["type_name"])
@@ -93,7 +126,7 @@ async def _handle_get_type_alias_info(arguments: dict[str, Any]) -> list[TextCon
 
 
 @guard_tool_handler("search_symbols")
-async def _handle_search_symbols(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_search_symbols(arguments: SearchArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
@@ -113,7 +146,7 @@ async def _handle_search_symbols(arguments: dict[str, Any]) -> list[TextContent]
 
 
 @guard_tool_handler("find_in_file")
-async def _handle_find_in_file(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_find_in_file(arguments: SearchArguments) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
@@ -134,7 +167,9 @@ async def _handle_find_in_file(arguments: dict[str, Any]) -> list[TextContent]:
     )
     # But return the full results dict (with matched_files, suggestions, etc.)
     # Merge the metadata into the results dict
-    output = results.copy() if isinstance(results, dict) else {"results": results}
+    output: dict[str, JsonValue] = (
+        results.copy() if isinstance(results, dict) else {"results": results}
+    )
     enhanced_dict = enhanced_result.to_dict()
     if "metadata" in enhanced_dict:
         output["metadata"] = enhanced_dict["metadata"]

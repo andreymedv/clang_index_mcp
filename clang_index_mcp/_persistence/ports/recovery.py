@@ -5,7 +5,9 @@ manager does not depend directly on a concrete error-tracking implementation.
 """
 
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
+
+from ..._core.type_aliases import JsonValue
 
 
 class CacheRecoveryPort(Protocol):
@@ -45,11 +47,11 @@ class CacheRecoveryPort(Protocol):
         """Atomically report degraded state for the last call and clear it."""
         ...
 
-    def last_error_for(self, operation: str) -> dict[str, Any] | None:
+    def last_error_for(self, operation: str) -> dict[str, JsonValue] | None:
         """Return the most recent error state for one operation, or None."""
         ...
 
-    def get_error_summary(self) -> dict[str, Any]:
+    def get_error_summary(self) -> dict[str, JsonValue]:
         """Return a summary of recent errors and operations."""
         ...
 

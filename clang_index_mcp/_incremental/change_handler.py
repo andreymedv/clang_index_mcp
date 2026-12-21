@@ -4,7 +4,8 @@ Each function handles one kind of change detected by the ChangeScanner:
 compile_commands.json changes, header changes, source changes, and removed files.
 """
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from .._contexts.incremental_context import IncrementalContext
@@ -41,13 +42,13 @@ def handle_compile_commands_change(ctx: "IncrementalContext") -> set[str]:
         cc_manager.cache_backend, "set_compile_args_hash"
     ):
 
-        def _extract_args(commands):
-            result = {}
+        def _extract_args(commands: Mapping[str, Sequence[object]]) -> dict[str, list[str]]:
+            result: dict[str, list[str]] = {}
             for fp, cmd in commands.items():
                 if cmd and isinstance(cmd[0], dict):
                     result[fp] = cmd[0].get("arguments", [])
                 else:
-                    result[fp] = cmd
+                    result[fp] = cast(list[str], cmd)
             return result
 
         try:

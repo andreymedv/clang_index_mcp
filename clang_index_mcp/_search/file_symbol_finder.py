@@ -5,14 +5,47 @@ Contains implementations for `find_in_file` (exact path or glob) and
 out of the main QueryEngine class.
 """
 
+from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 from .._search.pattern_matcher import matches_qualified_pattern
 from .._search.search_criteria import SearchCriteria
-from .._search.search_engine import SearchEngine
-from .ports.search_deps import SearchDependencies
+from .._search.search_engine import ClassResult, FunctionResult, SearchEngine, SymbolLocation
+from .._symbols.model import SymbolInfo
+from .ports.search_deps import SearchCompilationEnv, SearchDependencies
+
+from .._core.type_aliases import JsonValue
+
+
+class FileIndexStore(Protocol):
+    """Symbol index access used by file-scoped lookups."""
+
+    def iter_file_paths(self) -> Iterable[str]: ...
+
+    def get_classes_by_name(self, name: str) -> list[SymbolInfo]: ...
+
+    def get_functions_by_name(self, name: str) -> list[SymbolInfo]: ...
+
+    def contains_usr(self, usr: str) -> bool: ...
+
+    def get_symbol_by_usr(self, usr: str) -> SymbolInfo | None: ...
+
+    def iter_file_items(self) -> Iterable[tuple[str, list[SymbolInfo]]]: ...
+
+
+class IncomingCalls(Protocol):
+    """Lookup of call sites targeting a symbol USR."""
+
+    def find_incoming_calls(self, usr: str) -> Iterable[str]: ...
+
+
+class CallGraphLookup(Protocol):
+    """Call-graph service view used to resolve caller files."""
+
+    @property
+    def call_graph_analyzer(self) -> IncomingCalls: ...
 
 
 def matches_glob(indexed_file: str, glob_pattern: str, project_root: str | None) -> bool:
@@ -31,12 +64,14 @@ def matches_glob(indexed_file: str, glob_pattern: str, project_root: str | None)
 
 
 def filter_results_by_files(
-    items: list[dict[str, Any]], matched_files: set[str]
-) -> list[dict[str, Any]]:
+    items: list[ClassResult | FunctionResult], matched_files: set[str]
+) -> list[ClassResult | FunctionResult]:
     """Filter search results to only include items from specified files."""
-    results = []
+    results: list[ClassResult | FunctionResult] = []
     for item in items:
-        _item_loc = item.get("definition") or item.get("declaration") or {}
+        _item_loc: SymbolLocation | dict[str, str] = (
+            item.get("definition") or item.get("declaration") or {}
+        )
         item_file = _item_loc.get("file") or item.get("file", "")
         if item_file in matched_files:
             results.append(item)
@@ -48,7 +83,9 @@ def _project_root_str(context: SearchDependencies) -> str | None:
     return str(root) if root is not None else None
 
 
-def _search_all_symbols(pattern: str, search_engine: SearchEngine) -> tuple[list[dict], list[dict]]:
+def _search_all_symbols(
+    pattern: str, search_engine: SearchEngine
+) -> tuple[list[ClassResult], list[FunctionResult]]:
     """Search for both classes and functions with the given pattern.
 
     Args:
@@ -76,7 +113,7 @@ def find_in_files_glob(
     symbol_pattern: str,
     context: SearchDependencies,
     search_engine: SearchEngine,
-) -> dict[str, Any]:
+) -> dict[str, JsonValue]:
     """Search for symbols in files matching a glob pattern."""
     symbol_store = context.symbol_store
     assert symbol_store is not None
@@ -86,19 +123,20 @@ def find_in_files_glob(
     ]
 
     if not matched_files:
-        return {
+        empty_payload: dict[str, object] = {
             "results": [],
             "matched_files": [],
             "suggestions": get_path_suggestions(glob_pattern, context),
             "message": f"No files found matching glob pattern '{glob_pattern}'",
         }
+        return cast(dict[str, JsonValue], empty_payload)
 
     all_classes, all_functions = _search_all_symbols(symbol_pattern, search_engine)
 
     matched_files_set = set(matched_files)
     results = filter_results_by_files(all_classes + all_functions, matched_files_set)
 
-    return {
+    payload: dict[str, object] = {
         "results": results,
         "matched_files": sorted(matched_files),
         "message": (
@@ -106,6 +144,7 @@ def find_in_files_glob(
             f"matching '{glob_pattern}'"
         ),
     }
+    return cast(dict[str, JsonValue], payload)
 
 
 def resolve_file_path(file_path: str, project_root: str | None) -> str | None:
@@ -119,10 +158,14 @@ def resolve_file_path(file_path: str, project_root: str | None) -> str | None:
     return None
 
 
-def match_item_to_file(item: dict[str, Any], file_path: str, abs_file_path: str | None) -> bool:
+def match_item_to_file(
+    item: ClassResult | FunctionResult, file_path: str, abs_file_path: str | None
+) -> bool:
     """Check if a search result item belongs to the given file."""
-    _item_loc = item.get("definition") or item.get("declaration") or {}
-    item_file = _item_loc.get("file") or item.get("file", "")
+    _item_loc: SymbolLocation | dict[str, str] = (
+        item.get("definition") or item.get("declaration") or {}
+    )
+    item_file = cast(str, _item_loc.get("file") or item.get("file", ""))
     if not item_file:
         return False
 
@@ -138,9 +181,9 @@ def find_in_file_exact(
     pattern: str,
     context: SearchDependencies,
     search_engine: SearchEngine,
-) -> dict[str, Any]:
+) -> dict[str, JsonValue]:
     """Search for symbols in a specific file (exact or suffix match)."""
-    results = []
+    results: list[ClassResult | FunctionResult] = []
     matched_file = None
 
     all_classes, all_functions = _search_all_symbols(pattern, search_engine)
@@ -150,18 +193,21 @@ def find_in_file_exact(
     for item in all_classes + all_functions:
         if match_item_to_file(item, file_path, abs_file_path):
             results.append(item)
-            _item_loc = item.get("definition") or item.get("declaration") or {}
+            _item_loc: SymbolLocation | dict[str, str] = (
+                item.get("definition") or item.get("declaration") or {}
+            )
             matched_file = _item_loc.get("file") or item.get("file", "")
 
     if results:
-        return {
+        payload: dict[str, object] = {
             "results": results,
             "matched_files": [matched_file] if matched_file else [],
             "message": f"Found {len(results)} symbols in '{file_path}'",
         }
+        return cast(dict[str, JsonValue], payload)
     else:
         suggestions = get_path_suggestions(file_path, context)
-        return {
+        empty_payload: dict[str, object] = {
             "results": [],
             "matched_files": [],
             "suggestions": suggestions,
@@ -169,6 +215,7 @@ def find_in_file_exact(
                 f"No file found matching '{file_path}'. See suggestions for similar paths."
             ),
         }
+        return cast(dict[str, JsonValue], empty_payload)
 
 
 def get_path_suggestions(
@@ -211,7 +258,7 @@ def find_in_file(
     pattern: str,
     context: SearchDependencies,
     search_engine: SearchEngine,
-) -> dict[str, Any]:
+) -> dict[str, JsonValue]:
     """Search for symbols within a specific file or files matching a glob pattern."""
     glob_chars = set("*?[]")
     is_glob = any(c in file_path for c in glob_chars)
@@ -227,7 +274,7 @@ def _find_class_definition_files(
     simple_name: str,
     project_only: bool,
     files: set[str],
-    symbol_store,
+    symbol_store: FileIndexStore,
 ) -> str | None:
     """Find files where the class is defined and return its kind."""
     if symbol_kind in (None, "class"):
@@ -247,7 +294,7 @@ def _find_function_definition_files(
     simple_name: str,
     project_only: bool,
     files: set[str],
-    symbol_store,
+    symbol_store: FileIndexStore,
 ) -> str | None:
     """Find files where the function/method is defined and return its kind."""
     kind = None
@@ -269,7 +316,7 @@ def _find_symbol_definition_files(
     simple_name: str,
     project_only: bool,
     files: set[str],
-    symbol_store,
+    symbol_store: FileIndexStore,
 ) -> str | None:
     """Find files where the symbol is defined and return the first found kind."""
     kind = _find_class_definition_files(
@@ -290,17 +337,17 @@ def _find_symbol_caller_files(
     project_only: bool,
     kind: str | None,
     files: set[str],
-    symbol_store,
-    call_graph_service,
+    symbol_store: FileIndexStore,
+    call_graph_service: CallGraphLookup,
 ) -> int:
     """Find files that call the symbol and return the reference count."""
     total_refs = 0
     if kind in ("function", "method") or (not kind and symbol_kind in (None, "function", "method")):
 
-        def _name_matches(info) -> bool:
+        def _name_matches(info: SymbolInfo) -> bool:
             return matches_qualified_pattern(info.qualified_name or info.name, symbol_name)
 
-        target_usrs = set()
+        target_usrs: set[str] = set()
         for info in symbol_store.get_functions_by_name(simple_name):
             if _name_matches(info) and info.usr:
                 if not project_only or info.is_project:
@@ -324,8 +371,8 @@ def _find_class_reference_files(
     project_only: bool,
     kind: str | None,
     files: set[str],
-    symbol_store,
-    compilation_env,
+    symbol_store: FileIndexStore,
+    compilation_env: SearchCompilationEnv,
 ) -> None:
     """Find files that reference a class and add them to the set."""
     if kind in ("class", "struct") or (not kind and symbol_kind in (None, "class")):
@@ -346,9 +393,9 @@ async def get_files_containing_symbol(
     symbol_kind: str | None,
     project_only: bool,
     context: SearchDependencies,
-) -> dict[str, Any]:
+) -> dict[str, JsonValue]:
     """Get all files that contain references to or define a symbol."""
-    symbol_store = context.symbol_store
+    symbol_store = cast(FileIndexStore, cast(object, context.symbol_store))
     assert symbol_store is not None
     files: set[str] = set()
     total_refs = 0
@@ -369,7 +416,7 @@ async def get_files_containing_symbol(
             kind,
             files,
             symbol_store,
-            context.call_graph_service,
+            cast(CallGraphLookup, context.call_graph_service),
         )
 
         _find_class_reference_files(
@@ -387,9 +434,10 @@ async def get_files_containing_symbol(
     if total_refs == 0:
         total_refs = len(file_list)
 
-    return {
+    payload: dict[str, object] = {
         "symbol": symbol_name,
         "kind": kind,
         "files": file_list,
         "total_references": total_refs,
     }
+    return cast(dict[str, JsonValue], payload)

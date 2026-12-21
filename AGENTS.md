@@ -157,6 +157,7 @@ This ensures local checks match GitHub CI exactly.
 | Setting up the repository for the first time or after `make clean-all` | `docs/agents/commands.md#setup` |
 | Need a full command reference (all test targets, transports, shortcuts, maintenance) | `docs/agents/commands.md` |
 | Before architectural changes or deep onboarding into the codebase | `docs/agents/architecture.md` |
+| Changing imports, adding cross-module dependencies, or checking layer boundaries | `docs/agents/architecture.md#dependency-rules` |
 | Configuring the analyzer or overriding environment variables | `docs/agents/configuration.md` |
 | Debugging performance, file descriptor leaks, or parse errors | `docs/agents/diagnostics.md` |
 | Adding a new MCP tool or modifying symbol extraction logic | `docs/agents/workflows.md` |

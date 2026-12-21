@@ -1,9 +1,43 @@
 """Call graph analysis for C++ code."""
 
-from typing import Any
+from typing import Protocol, TypedDict, cast
+from typing_extensions import NotRequired
 
 from .._symbols.model import SymbolInfo
 from .._symbols.ports.parser import CallSiteRecord
+
+
+class CallSiteDict(TypedDict):
+    """Call site payload stored in and restored from SQLite."""
+
+    caller_usr: str
+    callee_usr: str
+    file: str
+    line: int
+    column: int | None
+    display_name: NotRequired[str | None]
+    template_project_types: NotRequired[str | None]
+
+
+class CallStatistics(TypedDict):
+    """Placeholder call graph statistics (deprecated)."""
+
+    total_functions_with_calls: int
+    total_functions_being_called: int
+    total_unique_calls: int
+    most_called_functions: list[str]
+    functions_with_most_calls: list[str]
+    note: str
+
+
+class CallSiteBackend(Protocol):
+    """Backend interface used for lazy call site loading."""
+
+    def delete_call_sites_by_usr(self, usr: str) -> None: ...
+
+    def get_call_sites_for_caller(self, caller_usr: str) -> list[CallSiteDict]: ...
+
+    def get_call_sites_for_callee(self, callee_usr: str) -> list[CallSiteDict]: ...
 
 
 class CallSite:
@@ -37,9 +71,9 @@ class CallSite:
         self.display_name = display_name
         self.template_project_types = template_project_types
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> CallSiteDict:
         """Convert to dictionary for storage."""
-        result = {
+        result: CallSiteDict = {
             "caller_usr": self.caller_usr,
             "callee_usr": self.callee_usr,
             "file": self.file,
@@ -52,7 +86,7 @@ class CallSite:
             result["template_project_types"] = self.template_project_types
         return result
 
-    def __eq__(self, other):
+    def __eq__(self, other: object):
         if not isinstance(other, CallSite):
             return False
         return (
@@ -72,7 +106,7 @@ class CallSite:
 class CallGraphAnalyzer:
     """Manages call graph analysis for C++ code with line-level precision."""
 
-    def __init__(self, cache_backend=None) -> None:
+    def __init__(self, cache_backend: CallSiteBackend | None = None) -> None:
         """
         Initialize CallGraphAnalyzer.
 
@@ -94,7 +128,7 @@ class CallGraphAnalyzer:
         )  # Current session call sites (using set to avoid duplicates)
 
         # Memory optimization: ALL call graph data stored in SQLite
-        self.cache_backend = cache_backend
+        self.cache_backend: CallSiteBackend | None = cache_backend
 
     def add_call(
         self,
@@ -200,7 +234,7 @@ class CallGraphAnalyzer:
                 template_project_types=record.template_project_types,
             )
 
-    def restore_call_sites(self, call_sites_data: list[dict[str, Any]]):
+    def restore_call_sites(self, call_sites_data: list[CallSiteDict]):
         """
         Restore call sites from database-loaded dictionaries.
 
@@ -238,7 +272,7 @@ class CallGraphAnalyzer:
                 )
                 key = "caller_usr" if incoming else "callee_usr"
                 for cs_dict in db_results:
-                    usr = cs_dict.get(key)
+                    usr = cast(str, cs_dict.get(key))
                     if usr:
                         result.add(usr)
             except Exception:
@@ -277,7 +311,7 @@ class CallGraphAnalyzer:
         if max_depth <= 0:
             return []
 
-        paths = []
+        paths: list[list[str]] = []
 
         # Get direct callees
         callees = self.find_callees(from_usr)
@@ -294,7 +328,7 @@ class CallGraphAnalyzer:
 
         return paths
 
-    def get_call_statistics(self) -> dict[str, Any]:
+    def get_call_statistics(self) -> CallStatistics:
         """
         Get statistics about the call graph.
 
@@ -315,7 +349,7 @@ class CallGraphAnalyzer:
             "Use SQLite queries directly for call graph statistics if needed.",
         }
 
-    def _get_most_called_functions(self, limit: int) -> list[tuple]:
+    def _get_most_called_functions(self, limit: int) -> list[tuple[str, int]]:
         """
         Get the most frequently called functions.
 
@@ -323,7 +357,7 @@ class CallGraphAnalyzer:
         """
         return []
 
-    def _get_functions_with_most_calls(self, limit: int) -> list[tuple]:
+    def _get_functions_with_most_calls(self, limit: int) -> list[tuple[str, int]]:
         """
         Get functions that make the most calls.
 
@@ -401,7 +435,7 @@ class CallGraphAnalyzer:
         """
         return self._get_call_sites_for(callee_usr, incoming=True)
 
-    def get_all_call_sites(self) -> list[dict[str, Any]]:
+    def get_all_call_sites(self) -> list[CallSiteDict]:
         """
         Get all call sites as dictionaries for storage.
 

@@ -7,15 +7,50 @@ indexes.
 """
 
 import threading
-from typing import TYPE_CHECKING, Any
+from concurrent.futures import Future
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 from .._core import diagnostics
-from .cache_writer import CacheWriteRequest, CacheWriterStats, CacheWriterThread
+from .cache_writer import (
+    CacheWriteRequest,
+    CacheWriterStats,
+    CacheWriterThread,
+    SupportsSaveFileCache,
+)
 
 if TYPE_CHECKING:
     from .._persistence.cache_orchestrator import CacheOrchestrator
     from .._search.call_graph_service import CallGraphService
+    from .._symbols.model import SymbolInfo
     from .._symbols.symbol_index_store import SymbolIndexStore
+
+WorkerResult: TypeAlias = tuple[
+    str,
+    bool,
+    bool,
+    list[object],
+    list[object],
+    dict[str, str],
+    str,
+    str,
+    str | None,
+    int,
+    bool,
+]
+
+_MergedWorkerResult: TypeAlias = tuple[
+    str,
+    bool,
+    bool,
+    list["SymbolInfo"],
+    list[dict[str, object]],
+    dict[str, str],
+    str,
+    str,
+    str | None,
+    int,
+    bool,
+]
 
 
 class WorkerResultMerger:
@@ -42,7 +77,7 @@ class WorkerResultMerger:
         self._cache_writer: CacheWriterThread | None = None
         self._cache_writer_lock = threading.Lock()
 
-    def _get_project_identity(self) -> Any | None:
+    def _get_project_identity(self):
         """Return the project identity used to open a private cache connection."""
         cache_manager = getattr(self.cache_orchestrator, "cache_manager", None)
         if cache_manager is None:
@@ -58,11 +93,14 @@ class WorkerResultMerger:
             )
             return None
 
-        def factory() -> Any:
+        def factory() -> SupportsSaveFileCache:
             from .._persistence.cache_manager import CacheManager
 
             # Secondary connection: primary backend owns schema lifecycle.
-            return CacheManager(identity, skip_schema_recreation=True)
+            return cast(
+                SupportsSaveFileCache,
+                cast(object, CacheManager(identity, skip_schema_recreation=True)),
+            )
 
         return CacheWriterThread(factory, error_recorder=self._record_writer_error)
 
@@ -102,7 +140,7 @@ class WorkerResultMerger:
     def _enqueue_file_cache(
         self,
         file_path: str,
-        symbols: list[Any],
+        symbols: "list[SymbolInfo]",
         file_hash: str,
         compile_args_hash: str | None,
         success: bool,
@@ -145,7 +183,7 @@ class WorkerResultMerger:
     def _save_file_cache_sync(
         self,
         file_path: str,
-        symbols: list[Any],
+        symbols: "list[SymbolInfo]",
         file_hash: str,
         compile_args_hash: str | None,
         success: bool,
@@ -165,7 +203,7 @@ class WorkerResultMerger:
         except Exception as e:
             diagnostics.error(f"Background cache write failed for {file_path}: {e}")
 
-    def merge_worker_result(self, result: tuple, file_path: str):
+    def merge_worker_result(self, result: WorkerResult, file_path: str):
         """Merge symbols and call sites from a worker process result.
 
         In-memory indexes are updated synchronously on the main thread. The
@@ -183,7 +221,7 @@ class WorkerResultMerger:
             compile_args_hash,
             error_message,
             retry_count,
-        ) = result[:10]
+        ) = cast(_MergedWorkerResult, result)[:10]
         cache_write_ok = bool(result[10]) if len(result) > 10 else True
         if not cache_write_ok:
             # Worker-side write failures are DATA, never an exception (child .8).
@@ -225,7 +263,7 @@ class WorkerResultMerger:
                 retry_count=retry_count,
             )
 
-    def get_worker_result(self, future, file_path: str) -> tuple[bool, bool]:
+    def get_worker_result(self, future: Future[WorkerResult], file_path: str) -> tuple[bool, bool]:
         """Get result from future and merge into indexes."""
         try:
             result = future.result()
@@ -235,7 +273,7 @@ class WorkerResultMerger:
             diagnostics.error(f"Error indexing {file_path}: {exc}")
             return False, False
 
-    def process_refresh_result(self, file_path: str, res: Any) -> bool:
+    def process_refresh_result(self, file_path: str, res: WorkerResult) -> bool:
         """Process result from indexing worker during refresh. Returns True if successful."""
         success = bool(res[1])
         self.merge_worker_result(res, file_path)

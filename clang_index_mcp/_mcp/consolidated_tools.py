@@ -18,12 +18,38 @@ Tool mapping (public      -> internal):
 
 import json
 import os
-from typing import Any, cast
+from typing import Protocol, TypedDict, cast
+from typing_extensions import NotRequired
 
 from mcp.types import TextContent, Tool
 
 from .._mcp.tool_registry import ToolRegistry
 from .tool_handlers.resilience import guard_tool_handler
+
+from .._core.type_aliases import JsonValue
+
+
+class ContentItem(Protocol):
+    """Text content block returned by tool handlers."""
+
+    text: str
+
+
+class ToolArguments(TypedDict):
+    """Keyword arguments accepted by the consolidated tools."""
+
+    config_file: str
+    function_name: str
+    source_function: str
+    target_function: str
+    sync_timeout: NotRequired[float]
+    refresh_mode: NotRequired[str]
+    target_type: NotRequired[str]
+    output_detail_level: NotRequired[str]
+    return_format: NotRequired[str]
+    class_name: NotRequired[str]
+    max_depth: NotRequired[int]
+
 
 # ---------------------------------------------------------------
 # Passthrough: tools delegated to internal handlers without translation
@@ -110,7 +136,7 @@ TOOL_NAMES = [
 # ---------------------------------------------------------------
 
 
-def _filter_detail_level(result: list[TextContent], detail_level: str) -> list[TextContent]:
+def _filter_detail_level(result: list[ContentItem], detail_level: str) -> list[ContentItem]:
     """Filter output fields based on output_detail_level enum."""
     if detail_level == "full_details_with_docs":
         return result
@@ -119,7 +145,7 @@ def _filter_detail_level(result: list[TextContent], detail_level: str) -> list[T
         return result
 
     try:
-        data = json.loads(result[0].text)
+        data: JsonValue = json.loads(result[0].text)
     except (json.JSONDecodeError, IndexError, AttributeError):
         return result
 
@@ -136,14 +162,14 @@ def _filter_detail_level(result: list[TextContent], detail_level: str) -> list[T
     return [TextContent(type="text", text=json.dumps(data, indent=2))]
 
 
-def _strip_fields_from_item(item: Any, fields: set[str]) -> None:
+def _strip_fields_from_item(item: object, fields: set[str]) -> None:
     """Strip fields from a single dict item."""
     if isinstance(item, dict):
         for f in fields:
             item.pop(f, None)
 
 
-def _strip_from_data(data: Any, fields: set[str]) -> None:
+def _strip_from_data(data: JsonValue, fields: set[str]) -> None:
     """Strip fields from result lists inside a data dict or list."""
     if isinstance(data, dict):
         for key in ("results", "classes", "functions", "callers", "callees", "call_sites"):
@@ -156,7 +182,7 @@ def _strip_from_data(data: Any, fields: set[str]) -> None:
             _strip_fields_from_item(item, fields)
 
 
-def _add_system_state(result: list[TextContent]) -> list[TextContent]:
+def _add_system_state(result: list[ContentItem]) -> list[ContentItem]:
     """Add simplified system_state enum to check_system_status response."""
     if not result:
         return result
@@ -619,13 +645,13 @@ def list_tools_b() -> list[Tool]:
 
 
 @guard_tool_handler("tool_dispatch_b")
-async def handle_tool_call_b(name: str, arguments: dict[str, Any]) -> list[TextContent]:
+async def handle_tool_call_b(name: str, arguments: ToolArguments) -> list[ContentItem]:
     """Dispatch consolidated tool calls, delegating to internal handlers."""
 
     # Passthrough tools — delegate directly with same name and args
     if name in _PASSTHROUGH_MAP:
         return cast(
-            list[TextContent],
+            list[ContentItem],
             await ToolRegistry.call_tool("_handle_tool_call", _PASSTHROUGH_MAP[name], arguments),
         )
 
@@ -647,11 +673,11 @@ async def handle_tool_call_b(name: str, arguments: dict[str, Any]) -> list[TextC
     return [TextContent(type="text", text=f"Error: Unknown tool '{name}'")]
 
 
-async def _handle_set_project(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_set_project(arguments: ToolArguments) -> list[ContentItem]:
     """Handle set_project: set directory via config file + synchronous wait for indexing."""
 
     config_file = arguments["config_file"]
-    internal_args: dict[str, Any] = {
+    internal_args: dict[str, str] = {
         "config_file": config_file,
     }
 
@@ -693,7 +719,7 @@ async def _handle_set_project(arguments: dict[str, Any]) -> list[TextContent]:
     return [TextContent(type="text", text=json.dumps(response, indent=2))]
 
 
-async def _handle_sync_project(arguments: dict[str, Any]) -> list[TextContent]:
+async def _handle_sync_project(arguments: ToolArguments) -> list[ContentItem]:
     """Handle sync_project: status check or refresh trigger."""
 
     refresh_mode = arguments.get("refresh_mode")
@@ -729,8 +755,8 @@ def _resolve_sync_timeout(param_value: float | None) -> float:
 
 
 async def _handle_search_codebase(
-    arguments: dict[str, Any],
-) -> list[TextContent]:
+    arguments: ToolArguments,
+) -> list[ContentItem]:
     """Route search_codebase to search_classes/search_functions/search_symbols."""
 
     target_type = arguments.get("target_type", "all_symbol_types")
@@ -752,8 +778,8 @@ async def _handle_search_codebase(
 
 
 async def _handle_find_outgoing_calls(
-    arguments: dict[str, Any],
-) -> list[TextContent]:
+    arguments: ToolArguments,
+) -> list[ContentItem]:
     """Route to get_outgoing_calls or get_call_sites based on return_format."""
 
     return_format = arguments.get("return_format", "function_definitions_summary")
@@ -765,14 +791,14 @@ async def _handle_find_outgoing_calls(
             "class_name": arguments.get("class_name", ""),
         }
         return cast(
-            list[TextContent],
+            list[ContentItem],
             await ToolRegistry.call_tool("_handle_tool_call", "get_call_sites", call_sites_args),
         )
 
     # Route to get_outgoing_calls (strip Schema B-only params)
     schema_a_args = {k: v for k, v in arguments.items() if k not in _CALLGRAPH_CONSOLIDATED_PARAMS}
     result = cast(
-        list[TextContent],
+        list[ContentItem],
         await ToolRegistry.call_tool("_handle_tool_call", "get_outgoing_calls", schema_a_args),
     )
 
@@ -784,11 +810,11 @@ async def _handle_find_outgoing_calls(
 
 
 async def _handle_trace_execution_path(
-    arguments: dict[str, Any],
-) -> list[TextContent]:
+    arguments: ToolArguments,
+) -> list[ContentItem]:
     """Translate trace_execution_path -> get_call_path (rename + param names)."""
 
-    schema_a_args: dict[str, Any] = {
+    schema_a_args: dict[str, str | int] = {
         "from_function": arguments["source_function"],
         "to_function": arguments["target_function"],
     }
@@ -797,7 +823,7 @@ async def _handle_trace_execution_path(
         schema_a_args["max_depth"] = max_depth
 
     return cast(
-        list[TextContent],
+        list[ContentItem],
         await ToolRegistry.call_tool("_handle_tool_call", "get_call_path", schema_a_args),
     )
 

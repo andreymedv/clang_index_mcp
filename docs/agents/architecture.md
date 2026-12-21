@@ -52,6 +52,77 @@ Refactored into packages:
 - `composition_root.py` — dependency wiring
 - `cpp_analyzer.py` — thin public facade
 
+## Dependency Rules
+
+Explicit rules for import direction between the packages above. These encode the
+Clean Architecture invariants that were verified across the codebase on
+2026-12-20 (54 package-pair edges, identical to `HEAD` at that time); re-verify
+with the checks in [Verifying a change](#verifying-a-change) whenever you add or
+move imports.
+
+### Allowed directions
+
+- **Entry/delivery may import inner layers.** `_mcp/` (`cpp_mcp_server`,
+  `tool_handlers`, `transport`) may import any other package.
+- **Inner layers never import outward.** `_core/`, `_symbols/` (including
+  `model/`) and every `ports/` module must not import from `_mcp/`, `_search/`,
+  `_persistence/`, `_indexing/`, `_compilation/` or `_incremental/`. This is the
+  load-bearing invariant: verified zero outward imports from inner layers.
+- **Implementations depend on abstractions.** Impl modules import their own
+  `ports/` (e.g. `_search/type_alias_expander` → `.ports.search_deps`), never
+  the reverse.
+- **Intra-package edges are always allowed** (e.g. `_indexing` → `_indexing`).
+- **Wiring lives in `composition_root.py` only.** `cpp_analyzer.py` stays a
+  thin public facade; do not route new dependencies through it.
+
+### Import cycles
+
+- **No new cycles.** The baseline is **17 `reportImportCycles` diagnostics
+  across 9 files** (basedpyright). Do not increase either number. The current
+  file list:
+  - `_compilation/clang_symbol_parser.py` (2)
+  - `_compilation/compilation_context.py`
+  - `_compilation/compilation_environment.py` (4)
+  - `_contexts/runtime_context.py`
+  - `_indexing/execution_config.py` (4)
+  - `_indexing/indexing_task_submitter.py`
+  - `_mcp/cpp_mcp_server.py`
+  - `_mcp/state_manager.py`
+  - `_symbols/symbol_index_store.py` (2)
+- **Cross-references within one layer that risk a cycle must be
+  `if TYPE_CHECKING:`-only.** Precedent: `_mcp/tool_handlers/transport_tools`
+  imports `_mcp.transport.http_server` under `TYPE_CHECKING`.
+
+### Typing-only imports
+
+Rules adopted during the `Any` → strict-types migration; they keep annotation
+work from growing the import graph:
+
+- Prefer a **local `Protocol`** over importing an internal class purely for
+  annotations — a local protocol adds no edge at all.
+- Type-only cross-module imports go under `if TYPE_CHECKING:`.
+- The canonical recursive JSON type lives in `clang_index_mcp/_core/type_aliases.py`
+  and is imported from there (`from ._core.type_aliases import JsonValue`);
+  never redefine it locally. Exception: a module that must accept payloads the
+  strict alias cannot express (e.g. `list[str]` values blocked by `list`
+  invariance) may declare a deliberately looser local alias under a **different**
+  name with a comment — see `_mcp/tool_handlers/resilience.py::ObjectPayload`.
+
+### Verifying a change
+
+Run these after adding or moving imports:
+
+1. **Package-pair diff.** Extract internal imports (`from .…`, `from ..…`,
+   `from clang_index_mcp.…`), resolve relative depth to the importer and
+   imported package, and diff `HEAD` against the worktree: **no new pair and no
+   removed pair** (state at writing: 54 = 54).
+2. **Cycle list unchanged.** `basedpyright clang_index_mcp` → the file list for
+   rule `reportImportCycles` must be identical to the list above.
+3. **Types stay green.** `make type-check` (mypy) must pass.
+
+Optionally, commit the pair-diff script into `scripts/` and wire it into CI if
+the team wants this automated.
+
 ## Architecture Hotspots
 
 Most changes will touch one of these areas:

@@ -17,9 +17,10 @@ from __future__ import annotations
 import functools
 import json
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from typing import Any, TypeVar, cast
+from typing import Protocol, TypeAlias, TypedDict, TypeVar, cast
+from typing_extensions import NotRequired
 
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ContentBlock, TextContent
 
 # Operation names on the child .3 error-state channel that back alias lookups.
 ALIAS_LOOKUP_OPERATIONS: tuple[str, ...] = (
@@ -47,10 +48,47 @@ ALIAS_DEGRADED_NOTE = (
     "alias lists may be incomplete and empty results must not be read as 'no such alias'."
 )
 
-Handler = TypeVar("Handler", bound=Callable[..., Awaitable[Any]])
+# Deliberately looser than _core.type_aliases.JsonValue: these payloads feed
+# meta.update(alias_degraded_metadata()), whose list[str] values cannot enter
+# the strict alias (list invariance). A distinct name keeps the two types
+# from being confused.
+ObjectPayload: TypeAlias = dict[str, object] | Sequence[object] | str | int | float | bool | None
 
 
-def _json_text(payload: dict[str, Any]) -> TextContent:
+class ErrorPayload(TypedDict):
+    """Well-formed tool error body (REQ-10.13.5)."""
+
+    error: str
+    error_type: str
+    isError: bool
+    next_steps: list[str]
+    tool: NotRequired[str]
+
+
+class DegradedMetadata(TypedDict):
+    """Additive metadata block served while the alias cache is degraded."""
+
+    degraded: bool
+    degraded_note: str
+    next_steps: list[str]
+
+
+class DegradedStateChannel(Protocol):
+    """Alias cache channel that can report-and-clear degraded state."""
+
+    def get_and_clear_degraded(self, operation: str) -> bool: ...
+
+
+class ErrorFlagResult(Protocol):
+    """Tool result shape that can carry an MCP isError flag."""
+
+    isError: bool
+
+
+Handler = TypeVar("Handler", bound=Callable[..., Awaitable[object]])
+
+
+def _json_text(payload: object) -> TextContent:
     return TextContent(type="text", text=json.dumps(payload, indent=2))
 
 
@@ -60,9 +98,9 @@ def tool_error_payload(
     tool_name: str | None = None,
     error_type: str = "tool_error",
     next_steps: Sequence[str] | None = None,
-) -> dict[str, Any]:
+) -> ErrorPayload:
     """Build the well-formed error body for a tool failure (REQ-10.13.5)."""
-    payload: dict[str, Any] = {
+    payload: ErrorPayload = {
         "error": message,
         "error_type": error_type,
         "isError": True,
@@ -109,11 +147,11 @@ def tool_error_result(
     )
     return CallToolResult(
         isError=True,
-        content=cast(Any, content),
+        content=cast(list[ContentBlock], content),
     )
 
 
-def alias_unavailable_payload(type_name: str | None = None) -> dict[str, Any]:
+def alias_unavailable_payload(type_name: str | None = None) -> ErrorPayload:
     """Empty-vs-unavailable body: never claim 'no such alias' when degraded."""
     subject = f" for '{type_name}'" if type_name else ""
     return tool_error_payload(
@@ -128,7 +166,7 @@ def alias_unavailable_content(type_name: str | None = None) -> list[TextContent]
     return [_json_text(alias_unavailable_payload(type_name))]
 
 
-def alias_degraded_metadata() -> dict[str, Any]:
+def alias_degraded_metadata() -> DegradedMetadata:
     """Additive metadata block for collection results served while degraded."""
     return {
         "degraded": True,
@@ -137,7 +175,7 @@ def alias_degraded_metadata() -> dict[str, Any]:
     }
 
 
-def consume_alias_degradation(cache_manager: Any) -> bool:
+def consume_alias_degradation(cache_manager: DegradedStateChannel | None) -> bool:
     """Report-and-clear degraded state for alias cache ops (child .3 channel).
 
     Returns True when any alias lookup just ended degraded. Call this right
@@ -159,7 +197,7 @@ def consume_alias_degradation(cache_manager: Any) -> bool:
     return degraded
 
 
-def looks_like_alias_not_found(data: Any) -> bool:
+def looks_like_alias_not_found(data: ObjectPayload) -> bool:
     """True when a get_type_alias_info body claims a definitive not-found."""
     if data is None:
         return True
@@ -189,7 +227,7 @@ def apply_alias_availability(
     if not degraded or not result:
         return result
     try:
-        data = json.loads(result[0].text)
+        data: ObjectPayload = json.loads(result[0].text)
     except (json.JSONDecodeError, IndexError, AttributeError):
         return result
 
@@ -219,7 +257,7 @@ def attach_collection_degraded_note(
     if not degraded or not result:
         return result
     try:
-        data = json.loads(result[0].text)
+        data: ObjectPayload = json.loads(result[0].text)
     except (json.JSONDecodeError, IndexError, AttributeError):
         return result
     if not isinstance(data, dict):
@@ -243,7 +281,7 @@ def guard_tool_handler(name: str) -> Callable[[Handler], Handler]:
 
     def decorator(handler: Handler) -> Handler:
         @functools.wraps(handler)
-        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        async def wrapper(*args: object, **kwargs: object) -> object:
             try:
                 return await handler(*args, **kwargs)
             except Exception as exc:
@@ -257,7 +295,7 @@ def guard_tool_handler(name: str) -> Callable[[Handler], Handler]:
     return decorator
 
 
-def is_error_result(result: Any) -> bool:
+def is_error_result(result: ErrorFlagResult) -> bool:
     """True when a handler returned an MCP error (isError) response."""
     if isinstance(result, CallToolResult):
         return bool(result.isError)

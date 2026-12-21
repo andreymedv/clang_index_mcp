@@ -14,6 +14,23 @@ Design:
 
 import hashlib
 from pathlib import Path
+from typing import TypedDict
+
+
+class ProjectIdentityData(TypedDict):
+    """Dictionary representation of a project identity."""
+
+    source_directory: str
+    config_file_path: str | None
+    hash: str
+    cache_directory: str
+
+
+class ProjectIdentityInput(TypedDict):
+    """Serialized project identity accepted by from_dict."""
+
+    source_directory: str
+    config_file_path: str
 
 
 class ProjectIdentity:
@@ -170,7 +187,7 @@ class ProjectIdentity:
             return f"{self.source_directory} + {self.config_file_path}"
         return str(self.source_directory)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> ProjectIdentityData:
         """
         Convert to dictionary representation.
 
@@ -187,7 +204,7 @@ class ProjectIdentity:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "ProjectIdentity":
+    def from_dict(cls, data: ProjectIdentityInput) -> "ProjectIdentity":
         """
         Create ProjectIdentity from dictionary representation.
 

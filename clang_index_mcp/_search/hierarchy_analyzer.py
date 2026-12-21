@@ -13,7 +13,8 @@ relationship which does not participate in inheritance reachability — walking
 """
 
 from collections import deque
-from typing import Any
+from typing import TypeAlias, TypedDict, cast
+from typing_extensions import NotRequired
 
 from .._search.pattern_matcher import matches_qualified_pattern
 from .._search.symbol_name_utils import (
@@ -22,6 +23,8 @@ from .._search.symbol_name_utils import (
     is_specialization_key,
 )
 from .._search.template_analyzer import (
+    ClassIndexStore,
+    IndexLock,
     find_matching_specialization,
     format_specialization_key,
     parse_specialization_key,
@@ -32,7 +35,44 @@ from .._search.template_analyzer import (
 from .._symbols.model import SymbolInfo
 
 
-def resolve_base_key(raw: str, symbol_store, index_lock) -> str:
+class HierarchyNode(TypedDict):
+    """Node in the inheritance adjacency graph."""
+
+    qualified_name: str
+    kind: str
+    is_project: bool
+    base_classes: list[str]
+    derived_classes: list[str]
+    is_unresolved: NotRequired[bool]
+    is_dependent_type: NotRequired[bool]
+    specialization_of: NotRequired[str]
+    template_arguments: NotRequired[list[str]]
+    instantiates: NotRequired[list[str]]
+
+
+class HierarchyError(TypedDict):
+    """Error response from a hierarchy query."""
+
+    error: str
+
+
+class HierarchyResult(TypedDict):
+    """Successful hierarchy response with a flat adjacency list."""
+
+    queried_class: str
+    direction: str
+    edge_scope: str
+    classes: dict[str, HierarchyNode]
+    truncated: NotRequired[bool]
+    nodes_returned: NotRequired[int]
+    completeness: NotRequired[str]
+    completeness_note: NotRequired[str]
+
+
+HierarchyResponse: TypeAlias = HierarchyError | HierarchyResult
+
+
+def resolve_base_key(raw: str, symbol_store: ClassIndexStore, index_lock: IndexLock) -> str:
     """Resolve a raw base-class name to a canonical node key.
 
     Template arguments are preserved: ``T<A1>`` resolves to ``T<A1>``
@@ -51,7 +91,9 @@ def _info_rank(info: SymbolInfo) -> int:
     return 0
 
 
-def lookup_class_infos(key: str, symbol_store, index_lock) -> list[SymbolInfo]:
+def lookup_class_infos(
+    key: str, symbol_store: ClassIndexStore, index_lock: IndexLock
+) -> list[SymbolInfo]:
     """Look up class symbols for a plain class key (best match first)."""
     is_qual = "::" in key
     simple = extract_simple_name(key)
@@ -75,9 +117,9 @@ class HierarchyGraph:
     """Inheritance adjacency with first-class template specialization nodes."""
 
     def __init__(self) -> None:
-        self.nodes: dict[str, dict[str, Any]] = {}
+        self.nodes: dict[str, HierarchyNode] = {}
 
-    def ensure_node(self, key: str) -> dict[str, Any]:
+    def ensure_node(self, key: str) -> HierarchyNode:
         if key not in self.nodes:
             self.nodes[key] = {
                 "qualified_name": key,
@@ -97,7 +139,7 @@ class HierarchyGraph:
             base["derived_classes"].append(derived_key)
 
 
-def build_hierarchy_graph(symbol_store, index_lock) -> HierarchyGraph:
+def build_hierarchy_graph(symbol_store: ClassIndexStore, index_lock: IndexLock) -> HierarchyGraph:
     """Build the full inheritance adjacency (one index pass per query)."""
     graph = HierarchyGraph()
     infos = _snapshot_class_infos(symbol_store, index_lock)
@@ -111,7 +153,7 @@ def build_hierarchy_graph(symbol_store, index_lock) -> HierarchyGraph:
     return graph
 
 
-def _snapshot_class_infos(symbol_store, index_lock) -> list[SymbolInfo]:
+def _snapshot_class_infos(symbol_store: ClassIndexStore, index_lock: IndexLock) -> list[SymbolInfo]:
     with index_lock:
         return [info for _, infos in symbol_store.iter_class_items() for info in infos]
 
@@ -130,7 +172,11 @@ def _pick_primary_infos(infos: list[SymbolInfo]) -> dict[str, SymbolInfo]:
 
 
 def _register_plain_node(
-    graph: HierarchyGraph, key: str, info: SymbolInfo, symbol_store, index_lock
+    graph: HierarchyGraph,
+    key: str,
+    info: SymbolInfo,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
 ) -> None:
     node = graph.ensure_node(key)
     node["kind"] = info.kind
@@ -143,7 +189,7 @@ def _register_plain_node(
 
 
 def _register_spec_from_info(
-    graph: HierarchyGraph, spec: SymbolInfo, symbol_store, index_lock
+    graph: HierarchyGraph, spec: SymbolInfo, symbol_store: ClassIndexStore, index_lock: IndexLock
 ) -> None:
     primary = _lookup_primary_template(_node_key(spec), symbol_store, index_lock)
     args = recover_specialization_args(spec, primary, symbol_store, index_lock)
@@ -153,7 +199,9 @@ def _register_spec_from_info(
     _fill_spec_node(graph, spec_key, primary, args, spec, symbol_store, index_lock)
 
 
-def _ensure_spec_node(graph: HierarchyGraph, spec_key: str, symbol_store, index_lock) -> None:
+def _ensure_spec_node(
+    graph: HierarchyGraph, spec_key: str, symbol_store: ClassIndexStore, index_lock: IndexLock
+) -> None:
     existing = graph.nodes.get(spec_key)
     if existing is not None and existing["kind"] != "unknown":
         return
@@ -175,8 +223,8 @@ def _fill_spec_node(
     primary: SymbolInfo | None,
     args: list[str],
     spec: SymbolInfo | None,
-    symbol_store,
-    index_lock,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
 ) -> None:
     node = graph.ensure_node(spec_key)
     if node["kind"] != "unknown":
@@ -200,7 +248,9 @@ def _fill_spec_node(
         graph.add_edge(spec_key, resolve_class_key(raw, symbol_store, index_lock))
 
 
-def _lookup_primary_template(name_key: str, symbol_store, index_lock) -> SymbolInfo | None:
+def _lookup_primary_template(
+    name_key: str, symbol_store: ClassIndexStore, index_lock: IndexLock
+) -> SymbolInfo | None:
     for info in lookup_class_infos(name_key, symbol_store, index_lock):
         if info.kind == "class_template":
             return info
@@ -244,7 +294,7 @@ def should_skip_hierarchy_node(
     return False
 
 
-def _neighbors(node_data: dict[str, Any], direction: str) -> list[str]:
+def _neighbors(node_data: HierarchyNode, direction: str) -> list[str]:
     """Neighbor keys for BFS: inheritance edges, plus hub aggregation on the way down."""
     if direction == "up":
         return list(node_data.get("base_classes", []))
@@ -260,7 +310,7 @@ def bfs_traverse_hierarchy(
     direction: str,
     max_depth: int | None,
     max_nodes: int | None,
-    classes: dict[str, Any],
+    classes: dict[str, HierarchyNode],
     graph: HierarchyGraph,
     initial_visited: set[str] | None = None,
 ) -> tuple[set[str], bool]:
@@ -268,7 +318,7 @@ def bfs_traverse_hierarchy(
     Returns (set of visited keys, truncated flag).
     """
     visited: set[str] = initial_visited if initial_visited is not None else set()
-    queue: deque = deque([(start_key, 0)])
+    queue: deque[tuple[str, int]] = deque([(start_key, 0)])
     local_truncated = False
 
     while queue:
@@ -303,7 +353,7 @@ def bfs_traverse_hierarchy(
     return visited, local_truncated
 
 
-def _scope_edges_to_graph(classes: dict[str, Any]) -> None:
+def _scope_edges_to_graph(classes: dict[str, HierarchyNode]) -> None:
     """Restrict node edge lists to nodes present in the result graph.
 
     Keeps the response a sound reachability graph: every base/derived (and
@@ -321,7 +371,7 @@ def _scope_edges_to_graph(classes: dict[str, Any]) -> None:
 
 
 def _resolve_start_key(
-    class_name: str, graph: HierarchyGraph, symbol_store, index_lock
+    class_name: str, graph: HierarchyGraph, symbol_store: ClassIndexStore, index_lock: IndexLock
 ) -> str | None:
     """Resolve the query name to its canonical start node key."""
     if is_specialization_key(class_name):
@@ -330,7 +380,10 @@ def _resolve_start_key(
         if parts and _lookup_primary_template(parts[0], symbol_store, index_lock):
             _ensure_spec_node(graph, key, symbol_store, index_lock)
             return key
-        if graph.nodes.get(key, {}).get("kind") not in (None, "unknown"):
+        if (graph.nodes.get(key) or cast(dict[str, object], {})).get("kind") not in (
+            None,
+            "unknown",
+        ):
             return key
         return None
     infos = lookup_class_infos(class_name, symbol_store, index_lock)
@@ -344,10 +397,10 @@ def get_class_hierarchy(
     max_nodes: int | None,
     max_depth: int | None,
     direction: str,
-    symbol_store,
-    index_lock,
+    symbol_store: ClassIndexStore,
+    index_lock: IndexLock,
     edge_scope: str = "path",
-) -> dict[str, Any]:
+) -> HierarchyResponse:
     """Get the inheritance graph for a class as a flat adjacency list."""
     if direction not in ("up", "down", "both"):
         return {"error": f"Invalid direction '{direction}'. Must be one of: up, down, both"}
@@ -359,7 +412,7 @@ def get_class_hierarchy(
     if start_key is None:
         return {"error": f"Class '{class_name}' not found"}
 
-    classes: dict[str, Any] = {}
+    classes: dict[str, HierarchyNode] = {}
     truncated = False
 
     if direction == "up":
@@ -388,7 +441,7 @@ def get_class_hierarchy(
     if edge_scope == "path":
         _scope_edges_to_graph(classes)
 
-    result: dict[str, Any] = {
+    result: HierarchyResult = {
         "queried_class": start_key,
         "direction": direction,
         "edge_scope": edge_scope,

@@ -1,6 +1,7 @@
 """Template specialization lookup helpers for SymbolIndexStore."""
 
 import re
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -38,7 +39,11 @@ def extract_template_base_name_from_usr(usr: str) -> str | None:
     return None
 
 
-def add_class_template_symbols(class_index, base_name: str, results: list["SymbolInfo"]) -> None:
+def add_class_template_symbols(
+    class_index: Mapping[str, Sequence["SymbolInfo"]],
+    base_name: str,
+    results: list["SymbolInfo"],
+) -> None:
     """Add class template and specialization symbols to results."""
     if base_name not in class_index:
         return
@@ -51,7 +56,9 @@ def add_class_template_symbols(class_index, base_name: str, results: list["Symbo
 
 
 def add_function_template_symbols(
-    function_index, base_name: str, results: list["SymbolInfo"]
+    function_index: Mapping[str, Sequence["SymbolInfo"]],
+    base_name: str,
+    results: list["SymbolInfo"],
 ) -> None:
     """Add function template and specialization symbols to results."""
     if base_name not in function_index:

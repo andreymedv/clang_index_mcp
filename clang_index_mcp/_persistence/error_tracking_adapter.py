@@ -1,8 +1,8 @@
 """Adapter implementing the cache recovery port with concrete error tracking."""
 
 from pathlib import Path
-from typing import Any
 
+from clang_index_mcp._core.type_aliases import JsonValue
 from clang_index_mcp._persistence.ports.recovery import CacheRecoveryPort
 
 from .._core.error_tracking import ErrorTracker
@@ -44,10 +44,10 @@ class ErrorTrackingAdapter:
     def get_and_clear_degraded(self, operation: str) -> bool:
         return self._error_tracker.get_and_clear_degraded(operation)
 
-    def last_error_for(self, operation: str) -> dict[str, Any] | None:
+    def last_error_for(self, operation: str) -> dict[str, JsonValue] | None:
         return self._error_tracker.last_error_for(operation)
 
-    def get_error_summary(self) -> dict[str, Any]:
+    def get_error_summary(self) -> dict[str, JsonValue]:
         return self._error_tracker.get_error_summary()
 
     def reset(self) -> None:

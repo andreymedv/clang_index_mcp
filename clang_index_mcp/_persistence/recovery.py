@@ -1,9 +1,28 @@
 """Database recovery operations for corrupted SQLite caches."""
 
+import sqlite3
 import time
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Protocol
 
 from .._core import diagnostics
+
+
+class _RowCursor(Protocol):
+    """Cursor whose rows are typed SQLite result tuples."""
+
+    def fetchall(self) -> list[tuple[object, ...]]: ...
+
+
+class _ReadConnection(Protocol):
+    """SQLite connection used for reading rows during recovery."""
+
+    def execute(self, sql: str, /) -> _RowCursor: ...
+
+    def iterdump(self) -> Iterable[str]: ...
+
+    def close(self) -> None: ...
 
 
 class RecoveryManager:
@@ -14,7 +33,7 @@ class RecoveryManager:
     """
 
     @staticmethod
-    def backup_database(db_path, backup_suffix: str = ".backup") -> str | None:
+    def backup_database(db_path: str | Path, backup_suffix: str = ".backup") -> str | None:
         """
         Create a backup of the database file.
 
@@ -47,7 +66,7 @@ class RecoveryManager:
             return None
 
     @staticmethod
-    def restore_from_backup(db_path, backup_path) -> bool:
+    def restore_from_backup(db_path: str | Path, backup_path: str | Path) -> bool:
         """
         Restore database from backup.
 
@@ -83,7 +102,7 @@ class RecoveryManager:
             return False
 
     @staticmethod
-    def clear_cache(cache_dir) -> bool:
+    def clear_cache(cache_dir: str | Path) -> bool:
         """
         Clear all cache files (last resort recovery).
 
@@ -116,7 +135,7 @@ class RecoveryManager:
             return False
 
     @staticmethod
-    def _check_db_integrity(conn) -> bool:
+    def _check_db_integrity(conn: _ReadConnection) -> bool:
         """Run PRAGMA integrity_check and return True if database is OK."""
         cursor = conn.execute("PRAGMA integrity_check")
         results = [row[0] for row in cursor.fetchall()]
@@ -127,38 +146,40 @@ class RecoveryManager:
         return False
 
     @staticmethod
-    def _dump_schema(conn, dump_conn) -> None:
+    def _dump_schema(conn: _ReadConnection, dump_conn: sqlite3.Connection) -> None:
         """Copy schema (tables and indexes) from conn to dump_conn."""
         for line in conn.iterdump():
             if line.startswith(("CREATE TABLE", "CREATE INDEX")):
-                dump_conn.execute(line)
+                _ = dump_conn.execute(line)
 
     @staticmethod
-    def _copy_table_data(conn, dump_conn, table: str) -> None:
+    def _copy_table_data(conn: _ReadConnection, dump_conn: sqlite3.Connection, table: str) -> None:
         """Attempt to copy all rows from one table into the repair database."""
         try:
             cursor = conn.execute(f"SELECT * FROM {table}")
             rows = cursor.fetchall()
             if rows:
                 placeholders = ",".join(["?"] * len(rows[0]))
-                dump_conn.executemany(f"INSERT INTO {table} VALUES ({placeholders})", rows)
+                _ = dump_conn.executemany(f"INSERT INTO {table} VALUES ({placeholders})", rows)
         except Exception as e:
             diagnostics.warning(f"Failed to copy table {table}: {e}")
 
     @staticmethod
-    def _finalize_repair(conn, dump_conn, db_path, temp_backup) -> bool:
+    def _finalize_repair(
+        conn: _ReadConnection, dump_conn: sqlite3.Connection, db_path: Path, temp_backup: Path
+    ) -> bool:
         """Commit, close connections, and replace original database with repaired copy."""
         dump_conn.commit()
         diagnostics.info("Partial data recovery successful")
         conn.close()
         dump_conn.close()
         db_path.unlink()
-        temp_backup.rename(db_path)
+        _ = temp_backup.rename(db_path)
         diagnostics.info("Database repair complete")
         return True
 
     @staticmethod
-    def _cleanup_failed_repair(dump_conn, temp_backup) -> bool:
+    def _cleanup_failed_repair(dump_conn: sqlite3.Connection, temp_backup: Path) -> bool:
         """Close connections and remove temp file after a failed repair attempt."""
         dump_conn.close()
         if temp_backup.exists():
@@ -166,7 +187,7 @@ class RecoveryManager:
         return False
 
     @staticmethod
-    def attempt_repair(db_path) -> bool:
+    def attempt_repair(db_path: str | Path) -> bool:
         """
         Attempt to repair corrupted database.
 

@@ -6,17 +6,31 @@ and reporting progress during incremental refresh.
 
 import os
 from collections.abc import Callable
-from concurrent.futures import Executor, as_completed
-from typing import TYPE_CHECKING, Any, Optional
+from concurrent.futures import Executor, Future, as_completed
+from typing import TYPE_CHECKING, Optional, TypeAlias
 
 if TYPE_CHECKING:
     from .._contexts.incremental_context import IncrementalContext
     from .._indexing.worker_result_merger import WorkerResultMerger
     from .._symbols.indexing_callbacks import IndexingCallbacks
 
+WorkerTaskResult: TypeAlias = tuple[
+    str,
+    bool,
+    bool,
+    list[object],
+    list[object],
+    dict[str, str],
+    str,
+    str,
+    str | None,
+    int,
+    bool,
+]
+
 
 def process_future_result(
-    result_merger: "WorkerResultMerger", result: Any, file_path: str
+    result_merger: "WorkerResultMerger", result: WorkerTaskResult, file_path: str
 ) -> tuple[bool, bool]:
     """Process the result from a future and merge it into the analyzer.
 
@@ -35,7 +49,7 @@ def process_future_result(
 
 
 def report_progress(
-    progress_callback: Callable,
+    progress_callback: Callable[[object], None],
     i: int,
     total: int,
     analyzed: int,
@@ -58,7 +72,7 @@ def submit_tasks(
     ctx: "IncrementalContext",
     executor: Executor,
     file_list: list[str],
-) -> dict[Any, str]:
+) -> dict[Future[WorkerTaskResult], str]:
     """Submit re-analysis tasks to the process pool executor."""
     from .._incremental.compile_args_resolver import get_file_compile_args
     from .._indexing.indexing_task_submitter import submit_file_task
@@ -81,7 +95,7 @@ def submit_tasks(
 
 
 def process_loop(
-    future_to_file: dict[Any, str],
+    future_to_file: dict[Future[WorkerTaskResult], str],
     start_time: float,
     total: int,
     callbacks: Optional["IndexingCallbacks"],
@@ -97,7 +111,7 @@ def process_loop(
     for i, future in enumerate(as_completed(future_to_file)):
         if is_interrupted():
             for f in future_to_file:
-                f.cancel()
+                _ = f.cancel()
             diagnostics.info("Incremental refresh interrupted by request")
             raise KeyboardInterrupt("Incremental refresh interrupted by request")
 

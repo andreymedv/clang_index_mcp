@@ -4,19 +4,27 @@ import asyncio
 import os
 import signal
 import threading
+from typing import TYPE_CHECKING
 
 from ..._core import diagnostics
 
+if TYPE_CHECKING:
+    from mcp.server import Server
 
-async def _run_stdio_transport(server):
+
+async def _run_stdio_transport(server: "Server"):
     """Run the server using stdio transport."""
     from mcp.server.stdio import stdio_server
 
     async with stdio_server() as (read_stream, write_stream):
-        await server.run(read_stream, write_stream, server.create_initialization_options())
+        await server.run(
+            read_stream,
+            write_stream,
+            server.create_initialization_options(),
+        )
 
 
-async def _run_http_transport(server, host, port, transport):
+async def _run_http_transport(server: "Server", host: str, port: int, transport: str):
     """Run the server using HTTP or SSE transport."""
     try:
         from ..transport.http_server import run_http_server

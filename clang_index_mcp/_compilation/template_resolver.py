@@ -9,7 +9,15 @@ suitable for use across architectural layers.
 """
 
 import re
-from typing import Any
+from collections.abc import Sequence
+from typing import TypedDict
+from typing_extensions import NotRequired
+
+
+class TemplateParam(TypedDict):
+    """Template parameter metadata parsed from template_parameters JSON."""
+
+    name: NotRequired[str]
 
 
 class TemplateResolver:
@@ -63,7 +71,7 @@ class TemplateResolver:
 
     @staticmethod
     def build_param_mapping(
-        template_params: list[dict[str, Any]], template_args: list[str]
+        template_params: Sequence[TemplateParam], template_args: list[str]
     ) -> dict[str, str]:
         """Build mapping from template parameter names to template arguments.
 

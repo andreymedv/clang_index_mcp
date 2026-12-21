@@ -12,8 +12,9 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from typing import Protocol, TypedDict, cast
 
 from .._core import diagnostics
 
@@ -31,17 +32,24 @@ DEFAULT_TRANSIENT_MAX_ATTEMPTS = 3
 DEFAULT_BACKOFF_BASE_SECONDS = 0.1
 DEFAULT_BACKOFF_CAP_SECONDS = 1.0
 
-_SHUTDOWN = object()
-
 
 class SupportsSaveFileCache(Protocol):
     """Minimal cache-manager surface used by the writer."""
 
-    def save_file_cache(self, *args: Any, **kwargs: Any) -> bool:
+    def save_file_cache(
+        self,
+        file_path: str,
+        symbols: Sequence[object],
+        file_hash: str,
+        compile_args_hash: str | None = None,
+        success: bool = True,
+        error_message: str | None = None,
+        retry_count: int = 0,
+    ) -> bool:
         """Persist one file's cache; returns success flag."""
         ...
 
-    def close(self) -> Any:
+    def close(self) -> None:
         """Release the cache manager's resources."""
         ...
 
@@ -51,12 +59,25 @@ class CacheWriteRequest:
     """Per-file cache data handed off to the background writer thread."""
 
     file_path: str
-    symbols: list[Any]
+    symbols: Sequence[object]
     file_hash: str
     compile_args_hash: str | None
     success: bool
     error_message: str | None
     retry_count: int
+
+
+_SHUTDOWN = cast(CacheWriteRequest, object())
+
+
+class WriterErrorState(TypedDict):
+    """Structured error state recorded after a failed write."""
+
+    operation: str
+    error_type: str
+    message: str
+    timestamp: float
+    file_path: str | None
 
 
 @dataclass
@@ -71,10 +92,10 @@ class CacheWriterStats:
     failed_count: int = 0
     queue_size: int = 0
     queue_maxsize: int = 0
-    last_error: dict[str, Any] | None = None
+    last_error: dict[str, object] | None = None
     mode: str = "normal"
 
-    def as_dict(self) -> dict[str, Any]:
+    def as_dict(self) -> dict[str, object]:
         """Return a plain dict suitable for merging into get_error_summary."""
         return {
             "write_enabled": self.write_enabled,
@@ -103,9 +124,9 @@ class _WriterCounters:
     disabled_at: float | None = None
     last_log_at: float | None = None
     last_probe_at: float | None = None
-    last_error: dict[str, Any] | None = None
+    last_error: WriterErrorState | None = None
     stop_requested: bool = False
-    extra: dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, object] = field(default_factory=dict)
 
 
 class CacheWriterThread:
@@ -149,7 +170,7 @@ class CacheWriterThread:
 
         self._lock = threading.RLock()
         self._counters = _WriterCounters()
-        self._queue: queue.Queue[Any] = queue.Queue(maxsize=self._max_queue_size)
+        self._queue: queue.Queue[CacheWriteRequest] = queue.Queue(maxsize=self._max_queue_size)
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------------
@@ -252,7 +273,7 @@ class CacheWriterThread:
         except queue.Full:
             pass
         try:
-            self._queue.get_nowait()
+            _ = self._queue.get_nowait()
         except queue.Empty:
             pass
         try:
@@ -260,7 +281,7 @@ class CacheWriterThread:
         except queue.Full:
             diagnostics.warning("Cache writer shutdown sentinel dropped (queue full)")
 
-    def try_recover(self, cache_manager: Any | None = None) -> bool:
+    def try_recover(self, cache_manager: SupportsSaveFileCache | None = None) -> bool:
         """Probe the backend and re-enable writes when it is healthy again.
 
         Callable from the child .10 degradation state machine. Safe to call
@@ -300,7 +321,7 @@ class CacheWriterThread:
 
     def _run(self) -> None:
         """Outer guard: the thread survives any exception from the loop body."""
-        cache_manager: Any | None = self._open_cache_manager()
+        cache_manager: SupportsSaveFileCache | None = self._open_cache_manager()
         try:
             while True:
                 try:
@@ -314,7 +335,9 @@ class CacheWriterThread:
         finally:
             self._close_quietly(cache_manager)
 
-    def _tick(self, cache_manager: Any) -> tuple[bool, Any]:
+    def _tick(
+        self, cache_manager: SupportsSaveFileCache | None
+    ) -> tuple[bool, SupportsSaveFileCache | None]:
         """One loop iteration. Returns (continue_flag, current_cache_manager)."""
         if cache_manager is None:
             cache_manager = self._open_cache_manager()
@@ -335,20 +358,20 @@ class CacheWriterThread:
         self._process_item(cache_manager, item)
         return True, cache_manager
 
-    def _prepare_for_write(self, cache_manager: Any) -> bool:
+    def _prepare_for_write(self, cache_manager: SupportsSaveFileCache) -> bool:
         """Attempt recovery when disabled; True when a write may proceed."""
         if self.is_write_enabled():
             return True
         self.try_recover(cache_manager)
         return self.is_write_enabled()
 
-    def _get_next_item(self) -> Any | None:
+    def _get_next_item(self) -> CacheWriteRequest | None:
         try:
             return self._queue.get(timeout=self._get_timeout_seconds)
         except queue.Empty:
             return None
 
-    def _open_cache_manager(self) -> Any | None:
+    def _open_cache_manager(self) -> SupportsSaveFileCache | None:
         try:
             return self._cache_manager_factory()
         except Exception as e:
@@ -361,7 +384,7 @@ class CacheWriterThread:
             self._log_rate_limited(f"Background cache writer failed to initialize: {e}")
             return None
 
-    def _process_item(self, cache_manager: Any, item: CacheWriteRequest) -> None:
+    def _process_item(self, cache_manager: SupportsSaveFileCache, item: CacheWriteRequest) -> None:
         """Persist one request; never raises."""
         try:
             ok = self._save_with_retry(cache_manager, item)
@@ -376,7 +399,9 @@ class CacheWriterThread:
             return
         self._note_success()
 
-    def _save_with_retry(self, cache_manager: Any, item: CacheWriteRequest) -> bool:
+    def _save_with_retry(
+        self, cache_manager: SupportsSaveFileCache, item: CacheWriteRequest
+    ) -> bool:
         """Bounded transient retry with backoff (child .6 policy)."""
         from .._persistence.cache_manager import classify_backend_error
 
@@ -409,7 +434,7 @@ class CacheWriterThread:
         delay = self._backoff_base_seconds * float(2 ** (attempt - 1))
         return float(min(delay, self._backoff_cap_seconds))
 
-    def _drain_remaining(self, cache_manager: Any) -> None:
+    def _drain_remaining(self, cache_manager: SupportsSaveFileCache | None) -> None:
         """Best-effort drain after shutdown signal; remaining items are dropped."""
         while True:
             try:
@@ -424,7 +449,7 @@ class CacheWriterThread:
                 continue
             self._process_item(cache_manager, item)
 
-    def _probe_backend(self, cache_manager: Any) -> bool:
+    def _probe_backend(self, cache_manager: SupportsSaveFileCache) -> bool:
         """Cheap backend read probe (child .10 style)."""
         try:
             backend = getattr(cache_manager, "backend", None)
@@ -435,7 +460,7 @@ class CacheWriterThread:
         except Exception:
             return False
 
-    def _close_quietly(self, cache_manager: Any) -> None:
+    def _close_quietly(self, cache_manager: SupportsSaveFileCache | None) -> None:
         if cache_manager is None:
             return
         try:
@@ -454,7 +479,7 @@ class CacheWriterThread:
             self._counters.last_error = None
 
     def _note_failure(self, error: Exception, file_path: str | None) -> None:
-        error_state = {
+        error_state: WriterErrorState = {
             "operation": "save_file_cache",
             "error_type": type(error).__name__,
             "message": str(error),
@@ -482,7 +507,7 @@ class CacheWriterThread:
                 f"(last: {error_state['error_type']}: {error_state['message']})"
             )
 
-    def _report_error(self, error_state: dict[str, Any]) -> None:
+    def _report_error(self, error_state: WriterErrorState) -> None:
         recorder = self._error_recorder
         if recorder is None:
             return

@@ -8,7 +8,7 @@ Manages cache loading/saving, file caching, header tracking, and progress summar
 import json
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from .._core import diagnostics
 from .._persistence.cache_validation_context import CacheValidationContext
@@ -20,8 +20,18 @@ if TYPE_CHECKING:
     from .._compilation.compilation_environment import CompilationEnvironment
     from .._persistence.cache_manager import CacheManager
     from .._search.call_graph_service import CallGraphService
+    from .._symbols.model import SymbolInfo
     from .._symbols.symbol_index_store import SymbolIndexStore
     from ..cpp_analyzer_config import CppAnalyzerConfig
+
+
+class FileCacheData(TypedDict):
+    """Cached per-file parse result loaded from the file cache."""
+
+    symbols: "list[SymbolInfo]"
+    success: bool
+    error_message: str | None
+    retry_count: int
 
 
 class CacheOrchestrator:
@@ -277,7 +287,7 @@ class CacheOrchestrator:
     def save_file_cache(
         self,
         file_path: str,
-        symbols: list[Any],
+        symbols: "list[SymbolInfo]",
         file_hash: str,
         compile_args_hash: str | None = None,
         success: bool = True,
@@ -291,13 +301,16 @@ class CacheOrchestrator:
 
     def load_file_cache(
         self, file_path: str, current_hash: str, compile_args_hash: str | None = None
-    ) -> dict[str, Any] | None:
+    ) -> FileCacheData | None:
         """Load cached data for a file if still valid
 
         Returns:
             Dict with 'symbols', 'success', 'error_message', 'retry_count' or None
         """
-        return self.cache_manager.load_file_cache(file_path, current_hash, compile_args_hash)
+        return cast(
+            FileCacheData | None,
+            self.cache_manager.load_file_cache(file_path, current_hash, compile_args_hash),
+        )
 
     def try_load_cached_index(
         self, file_path: str, current_hash: str, compile_args_hash: str, force: bool

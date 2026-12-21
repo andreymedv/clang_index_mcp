@@ -5,7 +5,7 @@ import sqlite3
 import time
 
 from ..._symbols.model import SymbolInfo
-from .base import BaseRepository
+from .base import BaseRepository, SqliteParameter
 
 try:
     from ..._core import diagnostics
@@ -27,7 +27,7 @@ INSERT OR REPLACE INTO symbols (
 """
 
 
-def symbol_to_tuple(symbol: SymbolInfo) -> tuple:
+def symbol_to_tuple(symbol: SymbolInfo) -> tuple[SqliteParameter, ...]:
     """Convert SymbolInfo to tuple for SQL insertion."""
     now = time.time()
     return (

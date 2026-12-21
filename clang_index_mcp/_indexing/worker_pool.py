@@ -17,7 +17,8 @@ from concurrent.futures import (
     ProcessPoolExecutor,
 )
 from contextlib import contextmanager
-from typing import Any
+from multiprocessing.context import BaseContext
+from types import TracebackType
 
 # Handle both package and script imports
 try:
@@ -34,7 +35,7 @@ class WorkerPoolManager:
     def __init__(self, max_workers: int):
         self.max_workers = max_workers
         self.executor: Executor | None = None
-        self.mp_context: Any | None = None
+        self.mp_context: BaseContext | None = None
 
     def setup(self) -> Executor:
         """Initialize and return the process pool executor."""
@@ -136,7 +137,9 @@ class WorkerPoolManager:
         except Exception:
             self.executor.shutdown(wait=False)
 
-    def _wait_for_workers(self, workers: list[Any], name: str, timeout: float = 5.0):
+    def _wait_for_workers(
+        self, workers: list[multiprocessing.Process], name: str, timeout: float = 5.0
+    ):
         """Wait for worker processes to finish cleanly with progress updates."""
         num_workers = len(workers)
         start_wait = time.time()
@@ -159,7 +162,7 @@ class WorkerPoolManager:
 
             time.sleep(0.5)
 
-    def _send_sigterm(self, workers: list[Any]):
+    def _send_sigterm(self, workers: list[multiprocessing.Process]):
         """Send SIGTERM to a list of worker processes."""
         for w in workers:
             try:
@@ -168,7 +171,7 @@ class WorkerPoolManager:
             except Exception:
                 pass
 
-    def _send_sigkill(self, workers: list[Any]):
+    def _send_sigkill(self, workers: list[multiprocessing.Process]):
         """Send SIGKILL to a list of worker processes."""
         for w in workers:
             try:
@@ -177,7 +180,7 @@ class WorkerPoolManager:
             except Exception:
                 pass
 
-    def _terminate_hanging_workers(self, workers: list[Any], name: str):
+    def _terminate_hanging_workers(self, workers: list[multiprocessing.Process], name: str):
         """Forcefully terminate worker processes that didn't finish cleanly."""
         alive_workers = [w for w in workers if w.is_alive()]
         if not alive_workers:
@@ -204,6 +207,11 @@ class WorkerPoolManager:
         """Context manager entry."""
         return self.setup()
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ):
         """Context manager exit."""
         self.shutdown()

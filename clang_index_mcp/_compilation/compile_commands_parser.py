@@ -10,7 +10,8 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
+from typing_extensions import NotRequired
 
 from clang.cindex import CompilationDatabase
 
@@ -23,6 +24,22 @@ except ImportError:
     import compile_commands_cache  # type: ignore[no-redef]
     import diagnostics  # type: ignore[no-redef]
     from argument_sanitizer import ArgumentSanitizer  # type: ignore[no-redef]
+
+
+class CompileCommandsJsonEntry(TypedDict):
+    """A compile_commands.json entry as consumed by the parser."""
+
+    file: NotRequired[str]
+    directory: NotRequired[str]
+
+
+class CompileCommandEntry(TypedDict):
+    """A normalized compile command stored per source file."""
+
+    arguments: list[str]
+    directory: str
+    command: str
+    index: int
 
 
 def filter_arguments(arguments: list[str]) -> list[str]:
@@ -167,12 +184,12 @@ def sanitize_args_for_libclang(args: list[str], argument_sanitizer: ArgumentSani
 
 
 def process_compile_command_entry(
-    entry: dict,
+    entry: CompileCommandsJsonEntry,
     index: int,
     compdb: CompilationDatabase,
     project_root: Path,
     argument_sanitizer: ArgumentSanitizer,
-) -> tuple[str, dict] | None:
+) -> tuple[str, CompileCommandEntry] | None:
     """Process a single compile command entry. Returns (normalized_path, command_dict) or None."""
     if not isinstance(entry, dict):
         diagnostics.warning(f"Skipping invalid command at index {index}")
@@ -198,7 +215,7 @@ def process_compile_command_entry(
         filtered_args = filter_arguments(raw_arguments)
         arguments = sanitize_args_for_libclang(filtered_args, argument_sanitizer)
 
-        command = {
+        command: CompileCommandEntry = {
             "arguments": arguments,
             "directory": cmd.directory,
             "command": "",
@@ -214,14 +231,14 @@ def parse_compile_commands_from_db(
     compile_commands_file: Path,
     project_root: Path,
     argument_sanitizer: ArgumentSanitizer,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, CompileCommandEntry], dict[str, list[CompileCommandEntry]]]:
     """Parse compile commands from CompilationDatabase and build file-to-command mapping.
 
     This method uses the CompilationDatabase API to get compile commands,
     which handles command parsing internally without needing shlex.
     """
-    compile_commands: dict[str, Any] = {}
-    file_to_command_map: dict[str, Any] = {}
+    compile_commands: dict[str, CompileCommandEntry] = {}
+    file_to_command_map: dict[str, list[CompileCommandEntry]] = {}
 
     try:
         with open(compile_commands_file, "r", encoding="utf-8") as f:
@@ -257,7 +274,7 @@ def load_compile_commands(
     cache_enabled: bool,
     cache_dir: Path | None,
     argument_sanitizer: ArgumentSanitizer,
-) -> tuple[bool, dict[str, Any], dict[str, Any], float]:
+) -> tuple[bool, dict[str, CompileCommandEntry], dict[str, list[CompileCommandEntry]], float]:
     """Load compile commands from compile_commands.json file.
 
     Optimized for large files:

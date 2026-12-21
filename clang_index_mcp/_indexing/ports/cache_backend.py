@@ -6,7 +6,7 @@ than on the persistence implementation.
 """
 
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from ..._symbols.model import SymbolInfo
 from ..._symbols.ports.parser import TypeAliasRecord
@@ -38,7 +38,7 @@ class CacheBackend(Protocol):
         config_file_mtime: float | None = None,
         compile_commands_path: Path | None = None,
         compile_commands_mtime: float | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """Load cache if it exists and is valid."""
         ...
 
@@ -57,7 +57,7 @@ class CacheBackend(Protocol):
 
     def load_file_cache(
         self, file_path: str, current_hash: str, compile_args_hash: str | None = None
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """Load cached data for a file if hash matches."""
         ...
 
@@ -81,11 +81,11 @@ class CacheBackend(Protocol):
         """Get all alias -> canonical mappings."""
         ...
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, Any] | None:
+    def get_type_alias_info(self, type_name: str) -> dict[str, object] | None:
         """Get high-level information for a known type alias."""
         ...
 
-    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, Any]]:
+    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, object]]:
         """Get detailed records for a list of alias names."""
         ...
 
@@ -117,7 +117,7 @@ class CacheBackend(Protocol):
         """Delete all call sites from a specific file."""
         ...
 
-    def save_call_sites_batch(self, call_sites: list[dict[str, Any]]) -> int:
+    def save_call_sites_batch(self, call_sites: list[dict[str, object]]) -> int:
         """Batch insert call sites using transaction."""
         ...
 

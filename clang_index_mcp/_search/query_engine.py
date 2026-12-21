@@ -7,8 +7,10 @@ and file-based symbol lookup.
 """
 
 import re
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, TypedDict, TypeVar, cast
+from typing_extensions import NotRequired
 
+from .._core.type_aliases import JsonValue
 from .._search.file_symbol_finder import find_in_file, get_files_containing_symbol
 from .._search.hierarchy_analyzer import get_class_hierarchy
 from .._search.ports.search_deps import SearchDependencies
@@ -31,7 +33,15 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 
-def _result_is_empty(actual: Any) -> bool:
+class FallbackKwargs(TypedDict):
+    """Keyword arguments forwarded to the smart-fallback analysis."""
+
+    file_name: NotRequired[str | None]
+    namespace: NotRequired[str | None]
+    class_name: NotRequired[str | None]
+
+
+def _result_is_empty(actual: object) -> bool:
     """Check whether an engine result payload counts as empty.
 
     Dict payloads (symbol groups) are empty when they hold no symbols;
@@ -142,7 +152,7 @@ class QueryEngine(SearchDependencies):
         criteria: SearchCriteria,
         engine_method: str,
         tool_name: str,
-        fallback_kwargs: dict[str, Any],
+        fallback_kwargs: FallbackKwargs,
         empty_result: _T,
     ) -> _T:
         """Run an engine search with a regex-error guard and smart fallback on empty results."""
@@ -151,7 +161,7 @@ class QueryEngine(SearchDependencies):
         self._last_fallback = None
         try:
             results = getattr(self.search_engine, engine_method)(criteria)
-            actual = results[0] if isinstance(results, tuple) else results
+            actual = cast(object, results[0] if isinstance(results, tuple) else results)
             if _result_is_empty(actual):
                 self._last_fallback = self.smart_fallback.analyze_empty_result(
                     pattern=criteria.pattern,
@@ -172,7 +182,7 @@ class QueryEngine(SearchDependencies):
         namespace: str | None = None,
         max_results: int | None = None,
         include_base_classes: bool = True,
-    ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], int]:
+    ) -> list[dict[str, JsonValue]] | tuple[list[dict[str, JsonValue]], int]:
         """Search for classes matching pattern"""
         criteria = SearchCriteria(
             pattern=pattern,
@@ -200,7 +210,7 @@ class QueryEngine(SearchDependencies):
         max_results: int | None = None,
         signature_pattern: str | None = None,
         include_attributes: bool = False,
-    ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], int]:
+    ) -> list[dict[str, JsonValue]] | tuple[list[dict[str, JsonValue]], int]:
         """Search for functions matching pattern, optionally within a specific class"""
         criteria = SearchCriteria(
             pattern=pattern,
@@ -220,10 +230,10 @@ class QueryEngine(SearchDependencies):
             [],
         )
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> dict[str, int]:
         """Get indexer statistics"""
         with self.concurrency.index_lock:
-            stats: dict[str, Any] = {
+            stats: dict[str, object] = {
                 "class_count": self.symbol_store.total_class_symbols(),
                 "function_count": self.symbol_store.total_function_symbols(),
                 "file_count": self.symbol_store.indexed_file_count,
@@ -234,9 +244,9 @@ class QueryEngine(SearchDependencies):
             if self.compilation_env.has_active_compile_commands():
                 stats["compile_commands_stats"] = self.compilation_env.get_compile_commands_stats()
 
-            return stats
+            return cast(dict[str, int], stats)
 
-    def get_class_info(self, class_name: str) -> dict[str, Any] | None:
+    def get_class_info(self, class_name: str) -> dict[str, JsonValue] | None:
         """Get detailed information about a specific class, including direct derived classes."""
         result = self.search_engine.get_class_info(class_name)
         if result and "error" not in result:
@@ -249,7 +259,7 @@ class QueryEngine(SearchDependencies):
                 symbol_store=self.symbol_store,
                 index_lock=self.concurrency.index_lock,
             )
-        return result
+        return cast(dict[str, JsonValue] | None, cast(object, result))
 
     def get_function_signature(
         self, function_name: str, class_name: str | None = None
@@ -265,7 +275,7 @@ class QueryEngine(SearchDependencies):
         namespace: str | None = None,
         max_results: int | None = None,
         signature_pattern: str | None = None,
-    ) -> dict[str, list[dict[str, Any]]] | tuple[dict[str, list[dict[str, Any]]], int]:
+    ) -> dict[str, list[dict[str, JsonValue]]] | tuple[dict[str, list[dict[str, JsonValue]]], int]:
         """Search for all symbols (classes and functions) matching pattern."""
         criteria = SearchCriteria(
             pattern=pattern,
@@ -275,7 +285,7 @@ class QueryEngine(SearchDependencies):
             max_results=max_results,
             signature_pattern=signature_pattern,
         )
-        empty_result: dict[str, list[dict[str, Any]]] = {"classes": [], "functions": []}
+        empty_result: dict[str, list[dict[str, JsonValue]]] = {"classes": [], "functions": []}
         return self._guarded_search(
             criteria,
             "search_symbols",
@@ -284,17 +294,17 @@ class QueryEngine(SearchDependencies):
             empty_result,
         )
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, Any]:
+    def get_type_alias_info(self, type_name: str) -> dict[str, JsonValue]:
         """Get comprehensive type alias information."""
         return get_type_alias_info(type_name, self)
 
-    def find_in_file(self, file_path: str, pattern: str) -> dict[str, Any]:
+    def find_in_file(self, file_path: str, pattern: str) -> dict[str, JsonValue]:
         """Search for symbols within a specific file or files matching a glob pattern."""
         return find_in_file(file_path, pattern, self, self.search_engine)
 
     async def get_files_containing_symbol(
         self, symbol_name: str, symbol_kind: str | None = None, project_only: bool = True
-    ) -> dict[str, Any]:
+    ) -> dict[str, JsonValue]:
         """Get all files that contain references to or define a symbol."""
         return await get_files_containing_symbol(symbol_name, symbol_kind, project_only, self)
 
@@ -322,13 +332,16 @@ class QueryEngine(SearchDependencies):
 
     def get_derived_classes(
         self, class_name: str, project_only: bool = True
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, JsonValue]]:
         """Get all classes that derive from the given class."""
-        return get_derived_classes(
-            class_name,
-            project_only=project_only,
-            symbol_store=self.symbol_store,
-            index_lock=self.concurrency.index_lock,
+        return cast(
+            list[dict[str, JsonValue]],
+            get_derived_classes(
+                class_name,
+                project_only=project_only,
+                symbol_store=self.symbol_store,
+                index_lock=self.concurrency.index_lock,
+            ),
         )
 
     def get_class_hierarchy(
@@ -338,14 +351,20 @@ class QueryEngine(SearchDependencies):
         max_depth: int | None = None,
         direction: str = "both",
         edge_scope: str = "path",
-    ) -> dict[str, Any]:
+    ) -> dict[str, JsonValue]:
         """Get the inheritance graph for a class as a flat adjacency list."""
-        return get_class_hierarchy(
-            class_name,
-            max_nodes=max_nodes,
-            max_depth=max_depth,
-            direction=direction,
-            symbol_store=self.symbol_store,
-            index_lock=self.concurrency.index_lock,
-            edge_scope=edge_scope,
+        return cast(
+            dict[str, JsonValue],
+            cast(
+                object,
+                get_class_hierarchy(
+                    class_name,
+                    max_nodes=max_nodes,
+                    max_depth=max_depth,
+                    direction=direction,
+                    symbol_store=self.symbol_store,
+                    index_lock=self.concurrency.index_lock,
+                    edge_scope=edge_scope,
+                ),
+            ),
         )

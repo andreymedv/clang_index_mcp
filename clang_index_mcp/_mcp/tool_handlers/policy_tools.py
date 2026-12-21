@@ -1,6 +1,7 @@
 """Query policy helpers for the C++ MCP server."""
 
 from ..._core import diagnostics
+from ..._indexing.progress import IndexingProgress
 from ..context import ctx
 from ..state_manager import QueryBehaviorPolicy
 
@@ -16,7 +17,7 @@ def _parse_query_policy(policy_str: str) -> QueryBehaviorPolicy:
         return QueryBehaviorPolicy.ALLOW_PARTIAL
 
 
-def _build_block_message(progress) -> str:
+def _build_block_message(progress: IndexingProgress | None) -> str:
     """Build a message explaining that queries are blocked due to indexing."""
     if progress:
         return (
@@ -31,7 +32,7 @@ def _build_block_message(progress) -> str:
     )
 
 
-def _build_reject_message(progress) -> str:
+def _build_reject_message(progress: IndexingProgress | None) -> str:
     """Build a message explaining that queries are rejected due to indexing."""
     if progress:
         return (

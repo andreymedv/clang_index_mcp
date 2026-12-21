@@ -1,6 +1,8 @@
 """Search functionality for C++ symbols."""
 
-from typing import TYPE_CHECKING, Any, Optional, cast
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, TypeAlias, TypedDict, TypeVar, cast
+from typing_extensions import NotRequired
 
 from .._core.regex_validator import RegexValidator
 from .._search.search_criteria import SearchCriteria
@@ -13,6 +15,7 @@ from .._symbols.model import (
 )
 from .._symbols.ports.lock_provider import LockProvider
 from .pattern_matcher import detect_pattern_type, matches_qualified_pattern
+from .ports.search_deps import SearchCacheManager
 from .prototype_builder import (
     build_attributes,
     build_class_prototype,
@@ -23,11 +26,123 @@ from .symbol_name_utils import extract_simple_name, strip_template_args
 if TYPE_CHECKING:
     from .._symbols.symbol_index_store import SymbolIndexStore
 
+_T = TypeVar("_T")
+
+
+class SymbolLocation(TypedDict):
+    """Declaration or definition location attached to a symbol response."""
+
+    file: str
+    line: int
+    start_line: NotRequired[int]
+    end_line: NotRequired[int]
+
+
+class SymbolResultTail(TypedDict):
+    """Response fields shared by class and function search hits."""
+
+    specialization_of: str | None
+    brief: str | None
+    doc_comment: str | None
+    declaration: NotRequired[SymbolLocation]
+    definition: NotRequired[SymbolLocation]
+
+
+class ClassResult(TypedDict):
+    """Class search hit."""
+
+    prototype: NotRequired[str | None]
+    qualified_name: str
+    namespace: str
+    kind: str
+    is_project: bool
+    template_kind: NotRequired[str | None]
+    template_parameters: NotRequired[str | None]
+    specialization_of: NotRequired[str | None]
+    brief: NotRequired[str | None]
+    doc_comment: NotRequired[str | None]
+    declaration: NotRequired[SymbolLocation]
+    definition: NotRequired[SymbolLocation]
+    base_classes: NotRequired[list[str]]
+
+
+class FunctionResult(TypedDict):
+    """Function search hit."""
+
+    prototype: NotRequired[str | None]
+    qualified_name: str
+    namespace: str
+    kind: str
+    is_project: bool
+    parent_class: NotRequired[str | None]
+    access: NotRequired[str]
+    template_kind: NotRequired[str | None]
+    template_parameters: NotRequired[str | None]
+    specialization_of: NotRequired[str | None]
+    brief: NotRequired[str | None]
+    doc_comment: NotRequired[str | None]
+    declaration: NotRequired[SymbolLocation]
+    definition: NotRequired[SymbolLocation]
+    attributes: NotRequired[list[str] | None]
+
+
+class AmbiguityMatch(TypedDict):
+    """Candidate symbol listed in an ambiguity error."""
+
+    name: str
+    qualified_name: str
+    namespace: str
+    kind: str
+    file: str
+    line: int
+
+
+class AmbiguityError(TypedDict):
+    """Error returned when a class name is ambiguous."""
+
+    error: str
+    is_ambiguous: bool
+    matches: list[AmbiguityMatch]
+    suggestion: str
+
+
+class ClassInfo(TypedDict):
+    """Detailed class information returned by get_class_info."""
+
+    prototype: NotRequired[str | None]
+    qualified_name: str
+    namespace: str
+    kind: str
+    completeness: str
+    completeness_note: str
+    base_classes: list[str]
+    template_param_base_indices: NotRequired[list[int] | None]
+    methods: list[FunctionResult]
+    is_project: bool
+    template_kind: NotRequired[str | None]
+    template_parameters: NotRequired[str | None]
+    specialization_of: NotRequired[str | None]
+    brief: NotRequired[str | None]
+    doc_comment: NotRequired[str | None]
+    declaration: NotRequired[SymbolLocation]
+    definition: NotRequired[SymbolLocation]
+    derived_classes: NotRequired[Sequence[object]]
+
+
+ClassInfoResponse: TypeAlias = ClassInfo | AmbiguityError
+
+
+class SearchSymbols(TypedDict):
+    """Grouped symbol search results."""
+
+    classes: list[ClassResult]
+    functions: list[FunctionResult]
+
 
 class SearchEngine:
     """Handles searching for C++ symbols."""
 
-    symbol_store: Optional["SymbolIndexStore"]
+    symbol_store: "SymbolIndexStore | None"
 
     def __init__(
         self,
@@ -36,8 +151,8 @@ class SearchEngine:
         file_index: dict[str, list[SymbolInfo]] | None = None,
         usr_index: dict[str, SymbolInfo] | None = None,
         index_lock: LockProvider | None = None,
-        cache_manager=None,  # Phase 1.3: Type Alias Tracking support
-        symbol_store: Optional["SymbolIndexStore"] = None,
+        cache_manager: SearchCacheManager | None = None,  # Phase 1.3: Type Alias Tracking support
+        symbol_store: "SymbolIndexStore | None" = None,
     ):
         if symbol_store is not None:
             self.symbol_store = symbol_store
@@ -58,7 +173,9 @@ class SearchEngine:
             self.file_index = file_index
             self.usr_index = usr_index
             self.index_lock = index_lock
-        self.cache_manager = cache_manager  # Phase 1.3: For alias lookups
+        self.cache_manager: SearchCacheManager | None = (
+            cache_manager  # Phase 1.3: For alias lookups
+        )
 
     def _resolve_specialization_of(self, primary_template_usr: str | None) -> str | None:
         """
@@ -154,18 +271,19 @@ class SearchEngine:
             namespace is not None and not self._matches_namespace(info.namespace, namespace)
         )
 
-    def _symbol_result_tail(self, info: SymbolInfo) -> dict[str, Any]:
+    def _symbol_result_tail(self, info: SymbolInfo) -> SymbolResultTail:
         """Build the result fields shared by every symbol response shape."""
-        return {
+        tail: dict[str, object] = {
             "specialization_of": self._resolve_specialization_of(info.primary_template_usr),
             **build_location_objects(info),
             "brief": info.brief,
             "doc_comment": info.doc_comment,
         }
+        return cast(SymbolResultTail, cast(object, tail))
 
-    def _create_class_result(self, info: SymbolInfo, include_base_classes: bool) -> dict[str, Any]:
+    def _create_class_result(self, info: SymbolInfo, include_base_classes: bool) -> ClassResult:
         """Build a result dictionary for a class search hit."""
-        entry = {
+        entry: dict[str, object] = {
             "prototype": build_class_prototype(info),
             "qualified_name": info.qualified_name or info.name,
             "namespace": info.namespace,
@@ -177,12 +295,12 @@ class SearchEngine:
         }
         if include_base_classes:
             entry["base_classes"] = info.base_classes
-        return omit_empty(entry)
+        return cast(ClassResult, cast(object, omit_empty(entry)))
 
     def search_classes(
         self,
         criteria: SearchCriteria,
-    ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], int]:
+    ) -> list[ClassResult] | tuple[list[ClassResult], int]:
         """Search for classes matching a pattern.
 
         Phase 2 (Qualified Names): Supports qualified pattern matching.
@@ -208,7 +326,7 @@ class SearchEngine:
         if pattern_type == "regex":
             RegexValidator.validate_or_raise(pattern)
 
-        results: list[dict[str, Any]] = []
+        results: list[ClassResult] = []
 
         with self.index_lock:
             for name, infos in self.class_index.items():
@@ -276,9 +394,9 @@ class SearchEngine:
 
         return True
 
-    def _create_function_result(self, info: SymbolInfo, include_attributes: bool) -> dict[str, Any]:
+    def _create_function_result(self, info: SymbolInfo, include_attributes: bool) -> FunctionResult:
         """Build a result dictionary for a function search hit."""
-        d: dict[str, Any] = {
+        d: dict[str, object] = {
             "prototype": build_function_prototype(info),
             "qualified_name": info.qualified_name or info.name,
             "namespace": info.namespace,
@@ -291,7 +409,7 @@ class SearchEngine:
         }
         if include_attributes:
             d["attributes"] = build_attributes(info)
-        return omit_empty(d)
+        return cast(FunctionResult, cast(object, omit_empty(d)))
 
     def _search_functions(
         self,
@@ -304,9 +422,9 @@ class SearchEngine:
         include_attributes: bool,
         index: dict[str, list[SymbolInfo]],
         file_name: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[FunctionResult]:
         """Search for functions in the given index, optionally filtering by file."""
-        results: list[dict[str, Any]] = []
+        results: list[FunctionResult] = []
         with self.index_lock:
             for key, infos in index.items():
                 if file_name is not None and file_name not in key:
@@ -326,8 +444,8 @@ class SearchEngine:
 
     @staticmethod
     def _apply_max_results(
-        results: list[dict[str, Any]], max_results: int | None
-    ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], int]:
+        results: list[_T], max_results: int | None
+    ) -> list[_T] | tuple[list[_T], int]:
         """Truncate results if max_results is specified."""
         if max_results is not None:
             return (results[:max_results], len(results))
@@ -336,7 +454,7 @@ class SearchEngine:
     def search_functions(
         self,
         criteria: SearchCriteria,
-    ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], int]:
+    ) -> list[FunctionResult] | tuple[list[FunctionResult], int]:
         """Search for functions matching a pattern.
 
         Phase 2 (Qualified Names): Supports qualified pattern matching.
@@ -396,7 +514,7 @@ class SearchEngine:
     def search_symbols(
         self,
         criteria: SearchCriteria,
-    ) -> dict[str, list[dict[str, Any]]] | tuple[dict[str, list[dict[str, Any]]], int]:
+    ) -> SearchSymbols | tuple[SearchSymbols, int]:
         """Search for any symbols matching a pattern.
 
         Phase 2 (Qualified Names): Supports qualified pattern matching.
@@ -421,7 +539,7 @@ class SearchEngine:
 
         Task: T2.2.3 (Qualified Names Phase 2)
         """
-        results: dict[str, list[dict[str, Any]]] = {"classes": [], "functions": []}
+        results: SearchSymbols = {"classes": [], "functions": []}
 
         symbol_types = criteria.symbol_types
         # Filter symbol types
@@ -437,7 +555,7 @@ class SearchEngine:
                 namespace=criteria.namespace,
             )
             results["classes"] = cast(
-                list[dict[str, Any]],
+                list[ClassResult],
                 self.search_classes(class_criteria),
             )
 
@@ -450,7 +568,7 @@ class SearchEngine:
                 include_attributes=criteria.include_attributes,
             )
             results["functions"] = cast(
-                list[dict[str, Any]],
+                list[FunctionResult],
                 self.search_functions(function_criteria),
             )
 
@@ -482,7 +600,7 @@ class SearchEngine:
 
     def _find_class_candidate(
         self, class_name: str, lookup_name: str, is_qualified: bool, has_template_args: bool
-    ) -> SymbolInfo | dict[str, Any] | None:
+    ) -> SymbolInfo | AmbiguityError | None:
         """Find the best matching SymbolInfo for a class name, or an ambiguity error."""
         simple_name = extract_simple_name(lookup_name)
 
@@ -530,7 +648,7 @@ class SearchEngine:
 
     def _disambiguate_simple_class(
         self, infos: list[SymbolInfo], class_name: str, has_template_args: bool
-    ) -> SymbolInfo | dict[str, Any]:
+    ) -> SymbolInfo | AmbiguityError:
         """Find the best match or return an ambiguity error for a simple name."""
         if len(infos) > 1:
             if has_template_args:
@@ -554,7 +672,7 @@ class SearchEngine:
 
         return info or infos[0]
 
-    def _create_ambiguity_error(self, message: str, matches: list[SymbolInfo]) -> dict[str, Any]:
+    def _create_ambiguity_error(self, message: str, matches: list[SymbolInfo]) -> AmbiguityError:
         """Create a standardized ambiguity error dictionary."""
         return {
             "error": message,
@@ -575,9 +693,9 @@ class SearchEngine:
 
     def _find_class_methods(
         self, simple_name: str, class_qualified_name: str | None
-    ) -> list[dict[str, Any]]:
+    ) -> list[FunctionResult]:
         """Find all methods belonging to a specific class."""
-        methods = []
+        methods: list[FunctionResult] = []
         for func_infos in self.function_index.values():
             for func_info in func_infos:
                 # Match by parent_class (simple name) OR qualified_name prefix
@@ -595,21 +713,27 @@ class SearchEngine:
                     continue
 
                 methods.append(
-                    omit_empty(
-                        {
-                            "prototype": build_function_prototype(func_info),
-                            "qualified_name": func_info.qualified_name or func_info.name,
-                            "access": func_info.access,
-                            "template_kind": func_info.template_kind,
-                            "template_parameters": func_info.template_parameters,
-                            **self._symbol_result_tail(func_info),
-                            "attributes": build_attributes(func_info),
-                        }
+                    cast(
+                        FunctionResult,
+                        cast(
+                            object,
+                            omit_empty(
+                                {
+                                    "prototype": build_function_prototype(func_info),
+                                    "qualified_name": func_info.qualified_name or func_info.name,
+                                    "access": func_info.access,
+                                    "template_kind": func_info.template_kind,
+                                    "template_parameters": func_info.template_parameters,
+                                    **self._symbol_result_tail(func_info),
+                                    "attributes": build_attributes(func_info),
+                                }
+                            ),
+                        ),
                     )
                 )
         return methods
 
-    def get_class_info(self, class_name: str) -> dict[str, Any] | None:
+    def get_class_info(self, class_name: str) -> ClassInfoResponse | None:
         """Get detailed information about a class.
 
         Args:
@@ -645,30 +769,31 @@ class SearchEngine:
             # Find all methods of this class
             methods = self._find_class_methods(simple_name, class_qualified_name)
 
-        def _method_sort_line(m: dict[str, Any]) -> int:
+        def _method_sort_line(m: FunctionResult) -> int:
             """Extract line number for sorting from declaration or definition."""
-            loc: dict[str, Any] = m.get("declaration") or m.get("definition") or {}
+            loc: SymbolLocation | dict[str, int | str] = (
+                m.get("declaration") or m.get("definition") or {}
+            )
             return int(loc.get("line", 0))
 
-        return omit_empty(
-            {
-                "prototype": build_class_prototype(info),
-                "qualified_name": info.qualified_name or info.name,
-                "namespace": info.namespace,
-                "kind": info.kind,
-                "completeness": "complete",
-                "completeness_note": "All methods, base classes, and derived classes are listed. No further searching needed for class details.",
-                "base_classes": info.base_classes,
-                "template_param_base_indices": get_template_param_base_indices(info) or None,
-                "methods": sorted(methods, key=_method_sort_line),
-                "is_project": info.is_project,
-                "template_kind": info.template_kind,
-                "template_parameters": info.template_parameters,
-                **self._symbol_result_tail(info),
-            }
-        )
+        payload: dict[str, object] = {
+            "prototype": build_class_prototype(info),
+            "qualified_name": info.qualified_name or info.name,
+            "namespace": info.namespace,
+            "kind": info.kind,
+            "completeness": "complete",
+            "completeness_note": "All methods, base classes, and derived classes are listed. No further searching needed for class details.",
+            "base_classes": info.base_classes,
+            "template_param_base_indices": get_template_param_base_indices(info) or None,
+            "methods": sorted(methods, key=_method_sort_line),
+            "is_project": info.is_project,
+            "template_kind": info.template_kind,
+            "template_parameters": info.template_parameters,
+            **self._symbol_result_tail(info),
+        }
+        return cast(ClassInfo, cast(object, omit_empty(payload)))
 
-    def _lookup_function_infos(self, simple_name: str) -> list[Any]:
+    def _lookup_function_infos(self, simple_name: str) -> list[SymbolInfo]:
         """Look up function infos by simple name with case-insensitive fallback."""
         infos = self.function_index.get(simple_name, [])
         if infos:
@@ -681,7 +806,7 @@ class SearchEngine:
         return []
 
     @staticmethod
-    def _info_matches_class_filter(info, class_name: str) -> bool:
+    def _info_matches_class_filter(info: SymbolInfo, class_name: str) -> bool:
         """Check if a function info matches the requested class filter."""
         if info.parent_class == class_name:
             return True
@@ -693,7 +818,7 @@ class SearchEngine:
         return False
 
     @staticmethod
-    def _build_scoped_signature(info, scope: str) -> str:
+    def _build_scoped_signature(info: SymbolInfo, scope: str) -> str:
         """Inject class scope into a human-readable signature."""
         sig: str = info.signature
         target = f"{info.name}("
@@ -715,7 +840,7 @@ class SearchEngine:
         Returns:
             List of signature strings
         """
-        signatures = []
+        signatures: list[str] = []
 
         has_template_args = "<" in function_name
         lookup_name = strip_template_args(function_name) if has_template_args else function_name

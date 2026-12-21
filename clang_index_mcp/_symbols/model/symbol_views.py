@@ -4,13 +4,69 @@ These functions build response-shaped dictionaries from the domain entity.
 They live outside symbol_info.py to keep the entity pure.
 """
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, TypedDict, TypeVar
+from typing_extensions import NotRequired
 
 if TYPE_CHECKING:
     from .symbol_info import SymbolInfo
 
+_T = TypeVar("_T")
 
-def build_location_objects(info: "SymbolInfo") -> dict:
+
+class LocationObject(TypedDict):
+    """A single declaration or definition location."""
+
+    file: str
+    line: int
+    start_line: NotRequired[int]
+    end_line: NotRequired[int]
+
+
+class LocationObjects(TypedDict):
+    """Declaration and/or definition locations of a symbol."""
+
+    declaration: NotRequired[LocationObject]
+    definition: NotRequired[LocationObject]
+
+
+class SymbolInfoDict(TypedDict):
+    """A SymbolInfo serialized for JSON tool responses."""
+
+    name: str
+    qualified_name: str
+    kind: str
+    file: str
+    line: int
+    column: int
+    signature: str
+    is_project: bool
+    namespace: str
+    access: str
+    parent_class: str
+    base_classes: list[str]
+    usr: str
+    is_template_specialization: bool
+    is_template: bool
+    template_kind: str | None
+    template_parameters: str | None
+    specialization_of: str | None
+    start_line: int | None
+    end_line: int | None
+    header_file: str | None
+    header_line: int | None
+    header_start_line: int | None
+    header_end_line: int | None
+    brief: str | None
+    doc_comment: str | None
+    is_virtual: bool
+    is_pure_virtual: bool
+    is_const: bool
+    is_static: bool
+    is_definition: bool
+
+
+def build_location_objects(info: "SymbolInfo") -> LocationObjects:
     """Build declaration/definition location objects from SymbolInfo for tool responses.
 
     Replaces flat file/line/start_line/end_line/header_* fields with nested objects.
@@ -26,8 +82,8 @@ def build_location_objects(info: "SymbolInfo") -> dict:
     None values for start_line/end_line are omitted.
     """
 
-    def _loc(file: str, line: int, start: "int | None", end: "int | None") -> dict:
-        d: dict = {"file": file, "line": line}
+    def _loc(file: str, line: int, start: "int | None", end: "int | None") -> LocationObject:
+        d: LocationObject = {"file": file, "line": line}
         if start is not None:
             d["start_line"] = start
         if end is not None:
@@ -53,7 +109,7 @@ def build_location_objects(info: "SymbolInfo") -> dict:
             return {"declaration": loc}
 
 
-def omit_empty(d: dict) -> dict:
+def omit_empty(d: Mapping[str, _T]) -> dict[str, _T]:
     """Filter None values from a response dict.
 
     Keeps False, 0, empty strings, and empty lists (which may convey
@@ -63,7 +119,7 @@ def omit_empty(d: dict) -> dict:
     return {k: v for k, v in d.items() if v is not None}
 
 
-def symbol_info_to_dict(info: "SymbolInfo") -> dict:
+def symbol_info_to_dict(info: "SymbolInfo") -> SymbolInfoDict:
     """Convert a SymbolInfo to a dictionary for JSON serialization."""
     return {
         "name": info.name,

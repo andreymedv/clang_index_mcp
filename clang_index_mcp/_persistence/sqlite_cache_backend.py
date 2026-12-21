@@ -6,12 +6,18 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from types import TracebackType
 
+from .._core.type_aliases import JsonValue
 from .._persistence import type_alias_repository
 from .._persistence.repositories.call_site_repository import CallSiteRepository
 from .._persistence.repositories.file_metadata_repository import FileMetadataRepository
-from .._persistence.repositories.maintenance_service import MaintenanceService
+from .._persistence.repositories.maintenance_service import (
+    AutoMaintenanceResult,
+    HealthResult,
+    MaintenanceService,
+    SymbolStats,
+)
 from .._persistence.repositories.symbol_repository import SymbolRepository
 from .._symbols.model import SymbolInfo
 from .._symbols.ports.parser import TypeAliasRecord
@@ -451,7 +457,12 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ):
         """Context manager exit."""
         self._close()
 
@@ -504,7 +515,7 @@ class SqliteCacheBackend:
             retry_count,
         )
 
-    def get_file_metadata(self, file_path: str) -> dict[str, Any] | None:
+    def get_file_metadata(self, file_path: str) -> dict[str, JsonValue] | None:
         self._ensure_connected()
         return self._file_metadata_repo.get_file_metadata(file_path)
 
@@ -540,7 +551,7 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return self._symbol_repo.search_symbols_by_kind(kind, project_only)
 
-    def get_symbol_stats(self) -> dict[str, Any]:
+    def get_symbol_stats(self) -> SymbolStats:
         self._ensure_connected()
         return self._maintenance.get_symbol_stats()
 
@@ -566,7 +577,7 @@ class SqliteCacheBackend:
 
     def auto_maintenance(
         self, vacuum_threshold_mb: float = 100.0, vacuum_min_waste_mb: float = 10.0
-    ) -> dict[str, Any]:
+    ) -> AutoMaintenanceResult:
         self._ensure_connected()
         return self._maintenance.auto_maintenance(vacuum_threshold_mb, vacuum_min_waste_mb)
 
@@ -574,15 +585,15 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return self._maintenance.check_integrity(full)
 
-    def get_health_status(self) -> dict[str, Any]:
+    def get_health_status(self) -> HealthResult:
         self._ensure_connected()
         return self._maintenance.get_health_status()
 
-    def get_table_sizes(self) -> dict[str, dict[str, Any]]:
+    def get_table_sizes(self) -> dict[str, object]:
         self._ensure_connected()
         return self._maintenance.get_table_sizes()
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> dict[str, object]:
         self._ensure_connected()
         return self._maintenance.get_cache_stats(
             db_path=str(self.db_path),
@@ -600,8 +611,8 @@ class SqliteCacheBackend:
 
     def save_cache(
         self,
-        class_index: dict[str, list],
-        function_index: dict[str, list],
+        class_index: dict[str, list[SymbolInfo]],
+        function_index: dict[str, list[SymbolInfo]],
         file_hashes: dict[str, str],
         indexed_file_count: int,
         include_dependencies: bool = False,
@@ -733,7 +744,9 @@ class SqliteCacheBackend:
 
         return True
 
-    def _load_symbols_from_db(self) -> tuple[dict[str, list[Any]], dict[str, list[Any]]]:
+    def _load_symbols_from_db(
+        self,
+    ) -> tuple[dict[str, list[SymbolInfo]], dict[str, list[SymbolInfo]]]:
         """Load symbols from database and build class and function indexes."""
         cursor = self._conn.execute("SELECT * FROM symbols")
 
@@ -771,7 +784,7 @@ class SqliteCacheBackend:
         config_file_mtime: float | None = None,
         compile_commands_path: Path | None = None,
         compile_commands_mtime: float | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """
         Load cache from SQLite if valid (CacheBackend protocol method).
 
@@ -831,7 +844,7 @@ class SqliteCacheBackend:
     def save_file_cache(
         self,
         file_path: str,
-        symbols: list,
+        symbols: list[SymbolInfo],
         file_hash: str,
         compile_args_hash: str | None = None,
         success: bool = True,
@@ -880,7 +893,7 @@ class SqliteCacheBackend:
 
     def load_file_cache(
         self, file_path: str, current_hash: str, compile_args_hash: str | None = None
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         """
         Load cached data for a file if hash matches (CacheBackend protocol method).
 
@@ -950,21 +963,21 @@ class SqliteCacheBackend:
 
     # Phase 3: Call Sites Methods (v8.0)
 
-    def save_call_sites_batch(self, call_sites: list[dict[str, Any]]) -> int:
+    def save_call_sites_batch(self, call_sites: list[dict[str, object]]) -> int:
         self._ensure_connected()
         return self._call_site_repo.save_call_sites_batch(call_sites)
 
-    def get_call_sites_for_caller(self, caller_usr: str) -> list[dict[str, Any]]:
+    def get_call_sites_for_caller(self, caller_usr: str) -> list[dict[str, object]]:
         self._ensure_connected()
         return self._call_site_repo.get_call_sites_for_caller(caller_usr)
 
-    def get_call_sites_for_callee(self, callee_usr: str) -> list[dict[str, Any]]:
+    def get_call_sites_for_callee(self, callee_usr: str) -> list[dict[str, object]]:
         self._ensure_connected()
         return self._call_site_repo.get_call_sites_for_callee(callee_usr)
 
     def get_template_mediated_call_sites(
         self, caller_usrs: list[str], callee_usr: str
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, object]]:
         self._ensure_connected()
         return self._call_site_repo.get_template_mediated_call_sites(caller_usrs, callee_usr)
 
@@ -976,7 +989,7 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return self._call_site_repo.delete_call_sites_by_usr(usr)
 
-    def load_all_call_sites(self) -> list[dict[str, Any]]:
+    def load_all_call_sites(self) -> list[dict[str, object]]:
         self._ensure_connected()
         return self._call_site_repo.load_all_call_sites()
 
@@ -999,12 +1012,12 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return type_alias_repository.get_canonical_for_alias(self._conn, alias_name)
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, Any] | None:
+    def get_type_alias_info(self, type_name: str) -> dict[str, object] | None:
         """Get high-level info for a known alias from the type_aliases table."""
         self._ensure_connected()
         return type_alias_repository.get_type_alias_info(self._conn, type_name)
 
-    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, Any]]:
+    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, object]]:
         """Get detailed records from the type_aliases table for a list of alias names."""
         self._ensure_connected()
         return type_alias_repository.get_type_alias_details(self._conn, alias_names)

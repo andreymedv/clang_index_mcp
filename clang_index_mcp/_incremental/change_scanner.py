@@ -315,10 +315,7 @@ class ChangeScanner:
             current_hash = ctx.cache_orchestrator.get_file_hash(str(cc_path))
 
             # Compare with stored hash
-            if current_hash != ctx.cache_orchestrator.compile_commands_hash:
-                return True
-
-            return False
+            return current_hash != ctx.cache_orchestrator.compile_commands_hash
 
         except Exception as e:
             diagnostics.warning(f"Error checking compile_commands.json: {e}")

@@ -414,10 +414,7 @@ class CompileCommandsManager:
             return True
 
         # If no compile commands are available but extension is supported, we can still process it with fallback
-        if self.is_extension_supported(file_path):
-            return True
-
-        return False
+        return bool(self.is_extension_supported(file_path))
 
     def is_extension_supported(self, file_path: Path) -> bool:
         """Check if a file extension is supported for compile commands."""

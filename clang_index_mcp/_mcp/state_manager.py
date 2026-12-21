@@ -8,10 +8,31 @@ import asyncio
 from datetime import datetime
 from enum import Enum
 from threading import Event, Lock
-from typing import Any
+from typing import Protocol, cast
 
 from .._indexing.progress import IndexingProgress
 from .._symbols.indexing_callbacks import IndexingCallbacks
+
+from .._core.type_aliases import JsonValue
+
+
+class AnalyzerLike(Protocol):
+    """Analyzer surface used by the background indexer."""
+
+    def index_project(
+        self,
+        force: bool = ...,
+        include_dependencies: bool = ...,
+        callbacks: IndexingCallbacks | None = ...,
+    ) -> int: ...
+
+    def interrupt(self) -> None: ...
+
+
+class FallbackSource(Protocol):
+    """Smart-fallback source exposing metadata for empty results."""
+
+    def to_metadata(self) -> object: ...
 
 
 class AnalyzerState(Enum):
@@ -156,7 +177,7 @@ class AnalyzerStateManager:
             result: bool = self._state == AnalyzerState.INDEXED
             return result
 
-    def get_status_dict(self) -> dict:
+    def get_status_dict(self) -> dict[str, object]:
         """
         Get complete status as dictionary for JSON serialization
 
@@ -164,7 +185,7 @@ class AnalyzerStateManager:
             Dictionary with state, progress, and status flags
         """
         with self._lock:
-            status = {
+            status: dict[str, object] = {
                 "state": self._state.value,
                 "is_fully_indexed": self._state == AnalyzerState.INDEXED,
                 "is_ready_for_queries": self._state
@@ -181,7 +202,7 @@ class BackgroundIndexer:
     Coordinates between synchronous indexing code and async MCP server.
     """
 
-    def __init__(self, analyzer: Any, state_manager: AnalyzerStateManager):
+    def __init__(self, analyzer: AnalyzerLike, state_manager: AnalyzerStateManager):
         """
         Initialize background indexer
 
@@ -323,7 +344,7 @@ class QueryMetadata:
         self.timestamp = timestamp
         self.warning = warning
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         """Convert to dictionary for JSON serialization"""
         return {
             "status": self.status.value,
@@ -348,10 +369,10 @@ class EnhancedQueryResult:
 
     def __init__(
         self,
-        data: Any,
+        data: JsonValue,
         metadata: QueryMetadata | None = None,
         status: QueryCompletenessStatus | None = None,
-        extra_metadata: dict | None = None,
+        extra_metadata: dict[str, object] | None = None,
         next_steps: list[str] | None = None,
     ):
         """
@@ -367,16 +388,16 @@ class EnhancedQueryResult:
         self.data = data
         self.metadata = metadata
         self.status = status
-        self.extra_metadata = extra_metadata or {}
+        self.extra_metadata: dict[str, object] = extra_metadata or {}
         self.next_steps: list[str] = next_steps or []
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, JsonValue]:
         """Convert to dictionary for JSON serialization.
 
         Returns just {"data": ...} for normal results (silence = success).
         Includes metadata only for special conditions.
         """
-        result = {"data": self.data}
+        result: dict[str, object] = {"data": self.data}
 
         # Partial indexing case - include full metadata
         if self.metadata and self.metadata.status == QueryCompletenessStatus.PARTIAL:
@@ -384,10 +405,10 @@ class EnhancedQueryResult:
             if self.next_steps:
                 metadata_dict["next_steps"] = self.next_steps
             result["metadata"] = metadata_dict
-            return result
+            return cast(dict[str, JsonValue], result)
 
         # Build metadata dict (may remain empty for normal results)
-        secondary_dict: dict = {}
+        secondary_dict: dict[str, object] = {}
         if self.status:
             secondary_dict["status"] = self.status.value
         secondary_dict.update(self.extra_metadata)
@@ -396,10 +417,12 @@ class EnhancedQueryResult:
         if secondary_dict:
             result["metadata"] = secondary_dict
 
-        return result
+        return cast(dict[str, JsonValue], result)
 
     @staticmethod
-    def create_normal(data: Any, next_steps: list[str] | None = None) -> "EnhancedQueryResult":
+    def create_normal(
+        data: JsonValue, next_steps: list[str] | None = None
+    ) -> "EnhancedQueryResult":
         """
         Create result for normal case (1-20 results, fully indexed).
 
@@ -409,9 +432,9 @@ class EnhancedQueryResult:
 
     @staticmethod
     def create_empty(
-        data: Any,
+        data: JsonValue,
         suggestions: list[str] | None = None,
-        fallback: Any = None,
+        fallback: object = None,
     ) -> "EnhancedQueryResult":
         """
         Create result for empty results case.
@@ -422,7 +445,7 @@ class EnhancedQueryResult:
             fallback: Optional FallbackResult from smart_fallback module
         """
         if fallback is not None:
-            extra = {"fallback": fallback.to_metadata()}
+            extra: dict[str, object] = {"fallback": cast(FallbackSource, fallback).to_metadata()}
         elif suggestions is not None:
             # Caller provided explicit suggestions (may be [] to suppress hints entirely)
             extra = {"suggestions": suggestions} if suggestions else {}
@@ -442,7 +465,7 @@ class EnhancedQueryResult:
 
     @staticmethod
     def create_truncated(
-        data: Any,
+        data: JsonValue,
         returned: int,
         total_matches: int,
     ) -> "EnhancedQueryResult":
@@ -465,7 +488,7 @@ class EnhancedQueryResult:
 
     @staticmethod
     def create_large(
-        data: Any,
+        data: JsonValue,
         result_count: int,
     ) -> "EnhancedQueryResult":
         """
@@ -486,7 +509,7 @@ class EnhancedQueryResult:
 
     @staticmethod
     def create_from_state(
-        data: Any, state_manager: AnalyzerStateManager, tool_name: str = "query"
+        data: JsonValue, state_manager: AnalyzerStateManager, tool_name: str = "query"
     ) -> "EnhancedQueryResult":
         """
         Create result with current state metadata.
