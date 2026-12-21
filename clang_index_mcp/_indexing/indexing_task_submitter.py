@@ -7,7 +7,7 @@ items to the process pool executor.
 
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING
 
 from .. import worker_bootstrap
 from .._indexing.indexing_task_spec import IndexingTaskSpec
@@ -17,21 +17,8 @@ if TYPE_CHECKING:
 
     from .._compilation.compilation_environment import CompilationEnvironment
     from .._indexing.execution_config import ExecutionConfig
+    from .._indexing.worker_types import WorkerTaskResult
     from .._persistence.project_identity import ProjectIdentity
-
-_TaskResult: TypeAlias = tuple[
-    str,
-    bool,
-    bool,
-    list[object],
-    list[object],
-    dict[str, str],
-    str,
-    str,
-    str | None,
-    int,
-    bool,
-]
 
 
 def submit_file_task(
@@ -43,7 +30,7 @@ def submit_file_task(
     force: bool,
     include_dependencies: bool,
     compile_args: list[str],
-) -> "Future[_TaskResult]":
+) -> "Future[WorkerTaskResult]":
     """Submit a single file-indexing task to the executor."""
     return executor.submit(
         worker_bootstrap.process_file_worker,
@@ -84,7 +71,7 @@ class IndexingTaskSubmitter:
 
     def submit_indexing_tasks(
         self, executor: "Executor", files: list[str], force: bool, include_dependencies: bool
-    ) -> dict["Future[_TaskResult]", str]:
+    ) -> dict["Future[WorkerTaskResult]", str]:
         """Submit indexing tasks to the process pool executor."""
         config_file_str = (
             str(self.project_identity.config_file_path)
@@ -112,9 +99,9 @@ class IndexingTaskSubmitter:
         modified_files: list[str],
         new_files: list[str],
         include_dependencies: bool,
-    ) -> dict["Future[_TaskResult]", str]:
+    ) -> dict["Future[WorkerTaskResult]", str]:
         """Submit indexing tasks for modified and new files."""
-        future_to_file: dict[Future[_TaskResult], str] = {}
+        future_to_file: dict[Future[WorkerTaskResult], str] = {}
         config_file_str = (
             str(self.project_identity.config_file_path)
             if self.project_identity.config_file_path

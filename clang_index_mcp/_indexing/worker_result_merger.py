@@ -8,7 +8,7 @@ indexes.
 
 import threading
 from concurrent.futures import Future
-from typing import TYPE_CHECKING, TypeAlias, cast
+from typing import TYPE_CHECKING, cast
 
 from .._core import diagnostics
 from .cache_writer import (
@@ -21,36 +21,10 @@ from .cache_writer import (
 if TYPE_CHECKING:
     from .._persistence.cache_orchestrator import CacheOrchestrator
     from .._search.call_graph_service import CallGraphService
-    from .._symbols.model import CallSiteDict, SymbolInfo
+    from .._symbols.model import SymbolInfo
     from .._symbols.symbol_index_store import SymbolIndexStore
 
-WorkerResult: TypeAlias = tuple[
-    str,
-    bool,
-    bool,
-    list[object],
-    list[object],
-    dict[str, str],
-    str,
-    str,
-    str | None,
-    int,
-    bool,
-]
-
-_MergedWorkerResult: TypeAlias = tuple[
-    str,
-    bool,
-    bool,
-    list["SymbolInfo"],
-    list["CallSiteDict"],
-    dict[str, str],
-    str,
-    str,
-    str | None,
-    int,
-    bool,
-]
+    from .worker_types import WorkerTaskResult
 
 
 class WorkerResultMerger:
@@ -203,7 +177,7 @@ class WorkerResultMerger:
         except Exception as e:
             diagnostics.error(f"Background cache write failed for {file_path}: {e}")
 
-    def merge_worker_result(self, result: WorkerResult, file_path: str):
+    def merge_worker_result(self, result: "WorkerTaskResult", file_path: str):
         """Merge symbols and call sites from a worker process result.
 
         In-memory indexes are updated synchronously on the main thread. The
@@ -221,7 +195,7 @@ class WorkerResultMerger:
             compile_args_hash,
             error_message,
             retry_count,
-        ) = cast(_MergedWorkerResult, result)[:10]
+        ) = result[:10]
         cache_write_ok = bool(result[10]) if len(result) > 10 else True
         if not cache_write_ok:
             # Worker-side write failures are DATA, never an exception (child .8).
@@ -263,7 +237,9 @@ class WorkerResultMerger:
                 retry_count=retry_count,
             )
 
-    def get_worker_result(self, future: Future[WorkerResult], file_path: str) -> tuple[bool, bool]:
+    def get_worker_result(
+        self, future: Future["WorkerTaskResult"], file_path: str
+    ) -> tuple[bool, bool]:
         """Get result from future and merge into indexes."""
         try:
             result = future.result()
@@ -273,7 +249,7 @@ class WorkerResultMerger:
             diagnostics.error(f"Error indexing {file_path}: {exc}")
             return False, False
 
-    def process_refresh_result(self, file_path: str, res: WorkerResult) -> bool:
+    def process_refresh_result(self, file_path: str, res: "WorkerTaskResult") -> bool:
         """Process result from indexing worker during refresh. Returns True if successful."""
         success = bool(res[1])
         self.merge_worker_result(res, file_path)

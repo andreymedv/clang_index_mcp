@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from .._core.concurrency_context import ConcurrencyContext
     from .._indexing.execution_config import ExecutionConfig
     from .._indexing.indexing_progress_reporter import IndexingProgressReporter
-    from .._indexing.worker_result_merger import WorkerResult
+    from .._indexing.worker_types import WorkerTaskResult
     from .._persistence.cache_manager import CacheManager
     from .._persistence.cache_orchestrator import CacheOrchestrator
     from .._symbols.symbol_extractor import SymbolExtractor
@@ -32,14 +32,14 @@ class _TaskSubmitter(Protocol):
 
     def submit_indexing_tasks(
         self, executor: "Executor", files: list[str], force: bool, include_dependencies: bool
-    ) -> "dict[Future[WorkerResult], str]": ...
+    ) -> "dict[Future[WorkerTaskResult], str]": ...
 
 
 class _WorkerResultMerger(Protocol):
     """Surface of WorkerResultMerger used for a full project indexing run."""
 
     def get_worker_result(
-        self, future: "Future[WorkerResult]", file_path: str
+        self, future: "Future[WorkerTaskResult]", file_path: str
     ) -> tuple[bool, bool]: ...
 
     def flush_cache_writes(self) -> None: ...

@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from .._compilation.compilation_environment import CompilationEnvironment
     from .._indexing.execution_config import ExecutionConfig
     from .._indexing.indexing_progress_reporter import IndexingProgressReporter
-    from .._indexing.worker_result_merger import WorkerResult
+    from .._indexing.worker_types import WorkerTaskResult
     from .._persistence.cache_manager import CacheManager
     from .._persistence.cache_orchestrator import CacheOrchestrator
     from .._symbols.symbol_extractor import SymbolExtractor
@@ -33,13 +33,13 @@ class _TaskSubmitter(Protocol):
         modified_files: list[str],
         new_files: list[str],
         include_dependencies: bool,
-    ) -> "dict[Future[WorkerResult], str]": ...
+    ) -> "dict[Future[WorkerTaskResult], str]": ...
 
 
 class _WorkerResultMerger(Protocol):
     """Surface of WorkerResultMerger used by the refresh loop."""
 
-    def process_refresh_result(self, file_path: str, res: "WorkerResult") -> bool: ...
+    def process_refresh_result(self, file_path: str, res: "WorkerTaskResult") -> bool: ...
 
     def flush_cache_writes(self) -> None: ...
 

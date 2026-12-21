@@ -38,6 +38,8 @@ except ImportError:
     from indexing_task_spec import IndexingTaskSpec  # type: ignore[no-redef]
 
 if TYPE_CHECKING:
+    from ._indexing.worker_types import WorkerTaskResult
+    from ._symbols.model import CallSiteDict, SymbolInfo
     from .cpp_analyzer import CppAnalyzer
 
 # Global analyzer instance for each worker process
@@ -77,7 +79,7 @@ def _cleanup_worker_analyzer():
             _worker_analyzer = None
 
 
-def process_file_worker(spec: IndexingTaskSpec):
+def process_file_worker(spec: IndexingTaskSpec) -> "WorkerTaskResult":
     """
     Worker function for ProcessPoolExecutor-based parallel parsing.
 
@@ -124,8 +126,8 @@ def process_file_worker(spec: IndexingTaskSpec):
     result = _worker_analyzer.index_file_with_result(spec.file_path, spec.force, write_cache=False)
 
     # Extract symbols from this file
-    symbols: list[object] = []
-    call_sites: list[object] = []
+    symbols: list["SymbolInfo"] = []
+    call_sites: list["CallSiteDict"] = []
     processed_headers: dict[str, str] = {}
     if result.success:
         for fpath, file_symbols in context.symbol_store.iter_file_items():
