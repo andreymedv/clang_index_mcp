@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable
-from typing import Literal, Protocol, TypedDict, TypeVar, cast, overload
+from typing import Protocol, TypedDict, TypeVar, cast
 from typing_extensions import NotRequired
 
 from mcp.types import TextContent
@@ -15,19 +15,6 @@ from ..response_formatters import suggestions
 from .resilience import guard_tool_handler
 
 _T = TypeVar("_T")
-
-
-class CallGraphArguments(Protocol):
-    """Tool arguments accessed by the call-graph handlers."""
-
-    def __getitem__(self, key: str, /) -> str: ...
-
-    @overload
-    def get(self, key: Literal["max_results"], default: None = None, /) -> int | None: ...
-    @overload
-    def get(self, key: str, /) -> object: ...
-    @overload
-    def get(self, key: str, default: _T, /) -> _T: ...
 
 
 class DictLike(Protocol):
@@ -54,7 +41,7 @@ class CallPathResult(TypedDict):
 
 
 async def _handle_call_graph_query(
-    arguments: CallGraphArguments,
+    arguments: dict[str, JsonValue],
     analyzer_method: Callable[..., DictLike],
     result_key: str,
     tool_name: str,
@@ -76,8 +63,8 @@ async def _handle_call_graph_query(
     loop = asyncio.get_event_loop()
     function_name = str(arguments["function_name"])
     class_name = str(arguments.get("class_name", ""))
-    max_results: int | None = arguments.get("max_results", None)
-    project_only = _parse_search_scope(cast(dict[str, JsonValue], cast(object, arguments)))
+    max_results: int | None = cast(int | None, arguments.get("max_results", None))
+    project_only = _parse_search_scope(arguments)
 
     # Run synchronous method in executor to avoid blocking event loop
     results = await loop.run_in_executor(
@@ -159,7 +146,7 @@ async def _handle_call_graph_query(
 
 
 @guard_tool_handler("find_incoming_calls")
-async def _handle_find_incoming_calls(arguments: CallGraphArguments) -> list[TextContent]:
+async def _handle_find_incoming_calls(arguments: dict[str, JsonValue]) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await _handle_call_graph_query(
@@ -173,7 +160,7 @@ async def _handle_find_incoming_calls(arguments: CallGraphArguments) -> list[Tex
 
 
 @guard_tool_handler("get_outgoing_calls")
-async def _handle_get_outgoing_calls(arguments: CallGraphArguments) -> list[TextContent]:
+async def _handle_get_outgoing_calls(arguments: dict[str, JsonValue]) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await _handle_call_graph_query(
@@ -187,12 +174,12 @@ async def _handle_get_outgoing_calls(arguments: CallGraphArguments) -> list[Text
 
 
 @guard_tool_handler("get_call_sites")
-async def _handle_get_call_sites(arguments: CallGraphArguments) -> list[TextContent]:
+async def _handle_get_call_sites(arguments: dict[str, JsonValue]) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
-    function_name = arguments["function_name"]
-    class_name = arguments.get("class_name", "")
+    function_name = str(arguments["function_name"])
+    class_name = str(arguments.get("class_name", ""))
     # Run synchronous method in executor to avoid blocking event loop
     call_sites = await loop.run_in_executor(
         None, lambda: analyzer.get_call_sites(function_name, class_name)
@@ -206,13 +193,13 @@ async def _handle_get_call_sites(arguments: CallGraphArguments) -> list[TextCont
 
 
 @guard_tool_handler("get_call_path")
-async def _handle_get_call_path(arguments: CallGraphArguments) -> list[TextContent]:
+async def _handle_get_call_path(arguments: dict[str, JsonValue]) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
-    from_function = arguments["from_function"]
-    to_function = arguments["to_function"]
-    max_depth = arguments.get("max_depth", 10)
+    from_function = str(arguments["from_function"])
+    to_function = str(arguments["to_function"])
+    max_depth = cast(int, arguments.get("max_depth", 10))
     # Run synchronous method in executor to avoid blocking event loop
     with ctx.state_manager.tool_execution():
         paths = await loop.run_in_executor(

@@ -10,7 +10,7 @@ import json
 import os
 import sys
 from collections.abc import Awaitable, Callable, Iterable
-from typing import NoReturn, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 from typing_extensions import NotRequired
 
 # Import diagnostics early
@@ -197,7 +197,6 @@ from .tool_handlers.call_graph_tools import (  # noqa: E402
 )
 from .tool_handlers.hierarchy_tools import _handle_get_class_hierarchy  # noqa: E402
 from .tool_handlers.project_tools import (  # noqa: E402
-    ProjectArguments,
     _handle_check_system_status,
     _handle_refresh_project,
     _handle_set_project_directory,
@@ -247,9 +246,9 @@ _UNGATED_HANDLERS: dict[str, Callable[..., Awaitable[list[TextContent]]]] = {
 async def _handle_tool_call(name: str, arguments: dict[str, JsonValue]) -> list[TextContent]:
     # 1. Management tools (handle their own state checks)
     if name == "set_project_directory":
-        return await _handle_set_project_directory(cast(ProjectArguments, arguments))
+        return await _handle_set_project_directory(arguments)
     if name == "check_system_status":
-        return await _handle_check_system_status(cast(ProjectArguments, arguments))
+        return await _handle_check_system_status(arguments)
 
     # 2. Check tool readiness
     error_response = _check_tool_readiness(name)
@@ -261,7 +260,7 @@ async def _handle_tool_call(name: str, arguments: dict[str, JsonValue]) -> list[
     handlers.update(_UNGATED_HANDLERS)
 
     if name in handlers:
-        return await handlers[name](cast(dict[str, NoReturn], arguments))
+        return await handlers[name](arguments)
 
     return tool_error_content(
         f"Unknown tool: {name}",
