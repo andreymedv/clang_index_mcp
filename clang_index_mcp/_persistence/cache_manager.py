@@ -832,10 +832,10 @@ class CacheManager:
         query = self._channel_method("get_and_clear_degraded")
         return bool(query(operation)) if query is not None else False
 
-    def last_error_for(self, operation: str) -> object | None:
+    def last_error_for(self, operation: str) -> dict[str, JsonValue] | None:
         """Return the most recent backend error state for one operation."""
         query = self._channel_method("last_error_for")
-        return query(operation) if query is not None else None
+        return cast("dict[str, JsonValue] | None", query(operation)) if query is not None else None
 
     def record_recovery_outcome(self, operation: str, attempted: bool, succeeded: bool) -> None:
         """Record a recovery attempt outcome in the error-state channel."""
@@ -932,7 +932,7 @@ class CacheManager:
             print(f"Failed to load parse errors: {e}", file=sys.stderr)
             return []
 
-    def get_parse_error_summary(self) -> dict[str, object]:
+    def get_parse_error_summary(self) -> dict[str, JsonValue]:
         """Get a summary of parse errors for developer analysis.
 
         Returns:
@@ -953,8 +953,8 @@ class CacheManager:
         return {
             "total_errors": len(errors),
             "unique_files": len(files_with_errors),
-            "error_types": dict(error_types),
-            "recent_errors": recent_errors,
+            "error_types": cast(JsonValue, dict(error_types)),
+            "recent_errors": cast(JsonValue, recent_errors),
             "error_log_path": str(self.error_log_path),
         }
 

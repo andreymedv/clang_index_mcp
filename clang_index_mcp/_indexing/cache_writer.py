@@ -14,9 +14,13 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from .._core import diagnostics
+
+if TYPE_CHECKING:
+    from .._core.type_aliases import JsonValue
+    from .._symbols.model import SymbolInfo
 
 # Thresholds are constructor-injectable so tests drive transitions without
 # real sleeps (same seam as cache_manager retry policy / child .10).
@@ -39,7 +43,7 @@ class SupportsSaveFileCache(Protocol):
     def save_file_cache(
         self,
         file_path: str,
-        symbols: Sequence[object],
+        symbols: Sequence[SymbolInfo],
         file_hash: str,
         compile_args_hash: str | None = None,
         success: bool = True,
@@ -59,7 +63,7 @@ class CacheWriteRequest:
     """Per-file cache data handed off to the background writer thread."""
 
     file_path: str
-    symbols: Sequence[object]
+    symbols: Sequence[SymbolInfo]
     file_hash: str
     compile_args_hash: str | None
     success: bool
@@ -92,10 +96,10 @@ class CacheWriterStats:
     failed_count: int = 0
     queue_size: int = 0
     queue_maxsize: int = 0
-    last_error: dict[str, object] | None = None
+    last_error: WriterErrorState | None = None
     mode: str = "normal"
 
-    def as_dict(self) -> dict[str, object]:
+    def as_dict(self) -> dict[str, JsonValue]:
         """Return a plain dict suitable for merging into get_error_summary."""
         return {
             "write_enabled": self.write_enabled,
@@ -107,7 +111,7 @@ class CacheWriterStats:
             "failed_count": self.failed_count,
             "queue_size": self.queue_size,
             "queue_maxsize": self.queue_maxsize,
-            "last_error": dict(self.last_error) if self.last_error else None,
+            "last_error": cast("JsonValue", dict(self.last_error)) if self.last_error else None,
         }
 
 
@@ -126,7 +130,7 @@ class _WriterCounters:
     last_probe_at: float | None = None
     last_error: WriterErrorState | None = None
     stop_requested: bool = False
-    extra: dict[str, object] = field(default_factory=dict)
+    extra: dict[str, JsonValue] = field(default_factory=dict)
 
 
 class CacheWriterThread:
@@ -201,7 +205,11 @@ class CacheWriterThread:
                 failed_count=c.failed_count,
                 queue_size=self._queue.qsize(),
                 queue_maxsize=self._max_queue_size,
-                last_error=dict(c.last_error) if c.last_error else None,
+                last_error=(
+                    cast(WriterErrorState, cast(object, dict(c.last_error)))
+                    if c.last_error
+                    else None
+                ),
                 mode="normal" if c.write_enabled else "write_disabled",
             )
 
