@@ -596,7 +596,7 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return self._maintenance.get_health_status()
 
-    def get_table_sizes(self) -> dict[str, object]:
+    def get_table_sizes(self) -> dict[str, dict[str, JsonValue]]:
         self._ensure_connected()
         return self._maintenance.get_table_sizes()
 

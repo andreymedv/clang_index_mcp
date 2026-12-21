@@ -1,9 +1,10 @@
 """SQLite-backed database maintenance, health checks, and performance monitoring."""
 
 import time
-from typing import TypeAlias, TypedDict
+from typing import TypeAlias, TypedDict, cast
 from typing_extensions import NotRequired
 
+from ..._core.type_aliases import JsonValue
 from ..._symbols.model import SymbolInfo
 from .base import BaseRepository
 from .symbol_repository import INSERT_SYMBOL_SQL, symbol_to_tuple
@@ -44,11 +45,57 @@ class MaintenanceError(TypedDict):
 AutoMaintenanceResult: TypeAlias = MaintenanceResults | MaintenanceError
 
 
+class IntegrityDetails(TypedDict):
+    """Details of the ``integrity`` check."""
+
+    passed: bool
+    message: str
+
+
+class SizeDetails(TypedDict):
+    """Details of the ``size`` check."""
+
+    db_size_mb: float
+    status: str
+
+
+class FtsIndexDetails(TypedDict):
+    """Details of a healthy ``fts_index`` check."""
+
+    fts_count: int
+    symbol_count: int
+    status: str
+
+
+class FtsIndexErrorDetails(TypedDict):
+    """Details of a failed ``fts_index`` check."""
+
+    status: str
+    error: str
+
+
+class WalModeDetails(TypedDict):
+    """Details of the ``wal_mode`` check."""
+
+    journal_mode: str
+    status: str
+
+
+class Checks(TypedDict):
+    """Per-check detail payloads of a health report, keyed by check name."""
+
+    integrity: IntegrityDetails
+    size: SizeDetails
+    tables: dict[str, dict[str, JsonValue]]
+    fts_index: FtsIndexDetails | FtsIndexErrorDetails
+    wal_mode: NotRequired[WalModeDetails]
+
+
 class HealthStatus(TypedDict):
     """Comprehensive database health report."""
 
     status: str
-    checks: dict[str, dict[str, object]]
+    checks: Checks
     warnings: list[str]
     errors: list[str]
 
@@ -253,7 +300,7 @@ class MaintenanceService(BaseRepository):
             cursor = self.conn.execute("SELECT COUNT(*) FROM symbols_fts")
             fts_count = cursor.fetchone()[0]
             symbol_count = stats.get("total_symbols", 0)
-            fts_health: dict[str, object] = {
+            fts_health: FtsIndexDetails = {
                 "fts_count": fts_count,
                 "symbol_count": symbol_count,
                 "status": "ok",
@@ -275,7 +322,7 @@ class MaintenanceService(BaseRepository):
         try:
             cursor = self.conn.execute("PRAGMA journal_mode")
             journal_mode = cursor.fetchone()[0].lower()
-            wal_health: dict[str, object] = {
+            wal_health: WalModeDetails = {
                 "journal_mode": journal_mode,
                 "status": "ok" if journal_mode == "wal" else "warning",
             }
@@ -301,7 +348,10 @@ class MaintenanceService(BaseRepository):
         try:
             health: HealthStatus = {
                 "status": "unknown",
-                "checks": {},
+                # Incremental construction below cannot satisfy Checks' required
+                # keys in a literal; the double hop is the sanctioned
+                # dict <-> TypedDict bridge (see session_manager.py).
+                "checks": cast(Checks, cast(object, {})),
                 "warnings": [],
                 "errors": [],
             }
@@ -325,10 +375,10 @@ class MaintenanceService(BaseRepository):
             diagnostics.error(f"Failed to get health status: {e}")
             return {"status": "error", "errors": [str(e)]}
 
-    def get_table_sizes(self) -> dict[str, object]:
+    def get_table_sizes(self) -> dict[str, dict[str, JsonValue]]:
         """Get size information for all tables."""
         try:
-            tables: dict[str, object] = {}
+            tables: dict[str, dict[str, JsonValue]] = {}
             cursor = self.conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )
