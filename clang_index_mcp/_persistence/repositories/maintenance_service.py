@@ -4,7 +4,7 @@ import time
 from typing import TypeAlias, TypedDict, cast
 from typing_extensions import NotRequired
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject
 from ..._symbols.model import SymbolInfo
 from .base import BaseRepository
 from .symbol_repository import INSERT_SYMBOL_SQL, symbol_to_tuple
@@ -86,7 +86,7 @@ class Checks(TypedDict):
 
     integrity: IntegrityDetails
     size: SizeDetails
-    tables: dict[str, dict[str, JsonValue]]
+    tables: dict[str, JsonObject]
     fts_index: FtsIndexDetails | FtsIndexErrorDetails
     wal_mode: NotRequired[WalModeDetails]
 
@@ -375,10 +375,10 @@ class MaintenanceService(BaseRepository):
             diagnostics.error(f"Failed to get health status: {e}")
             return {"status": "error", "errors": [str(e)]}
 
-    def get_table_sizes(self) -> dict[str, dict[str, JsonValue]]:
+    def get_table_sizes(self) -> dict[str, JsonObject]:
         """Get size information for all tables."""
         try:
-            tables: dict[str, dict[str, JsonValue]] = {}
+            tables: dict[str, JsonObject] = {}
             cursor = self.conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )

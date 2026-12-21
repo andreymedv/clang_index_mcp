@@ -5,14 +5,14 @@ from typing import cast
 
 from mcp.types import TextContent
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject
 from ..._search.hierarchy_format import convert_hierarchy_format, format_hierarchy_error
 from ..context import ctx
 from .resilience import guard_tool_handler
 
 
 @guard_tool_handler("get_class_hierarchy")
-async def _handle_get_class_hierarchy(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_get_class_hierarchy(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()

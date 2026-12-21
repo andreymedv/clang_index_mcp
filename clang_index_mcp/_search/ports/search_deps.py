@@ -10,7 +10,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Protocol, runtime_checkable
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject, JsonValue
 
 
 class IndexClassInfo(Protocol):
@@ -67,7 +67,7 @@ class SearchCacheManager(Protocol):
 
     def get_canonical_for_alias(self, alias_name: str) -> str | None: ...
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, JsonValue] | None: ...
+    def get_type_alias_info(self, type_name: str) -> JsonObject | None: ...
 
     def get_aliases_for_canonical(self, canonical_type: str) -> list[str]: ...
 

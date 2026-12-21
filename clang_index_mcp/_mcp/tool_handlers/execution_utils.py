@@ -18,7 +18,7 @@ from ..query_policy import _create_search_result, _parse_search_scope
 from ..state_manager import EnhancedQueryResult
 from .resilience import attach_collection_degraded_note, consume_alias_degradation
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject, JsonValue
 
 
 class AnalyzerSearchMethod(Protocol):
@@ -79,7 +79,7 @@ async def execute_analyzer_search(
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
-    project_only = _parse_search_scope(cast(dict[str, JsonValue], arguments))
+    project_only = _parse_search_scope(cast(JsonObject, arguments))
 
     # Execute analyzer method
     if use_tool_execution_context:
@@ -121,10 +121,10 @@ async def execute_analyzer_search(
 
 async def execute_analyzer_query(
     arguments: object,
-    analyzer_method: Callable[..., dict[str, JsonValue] | None],
+    analyzer_method: Callable[..., JsonObject | None],
     tool_name: str,
     next_steps_func: Callable[..., list[str]] | None = None,
-    result_transform_func: Callable[..., dict[str, JsonValue] | None] | None = None,
+    result_transform_func: Callable[..., JsonObject | None] | None = None,
 ) -> list[TextContent]:
     """Execute a simple query-style analyzer method and return enhanced result.
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import cast
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject
 from .._indexing.ports.cache_backend import (
     CachePayload,
     FileCacheData,
@@ -522,7 +522,7 @@ class SqliteCacheBackend:
             retry_count,
         )
 
-    def get_file_metadata(self, file_path: str) -> dict[str, JsonValue] | None:
+    def get_file_metadata(self, file_path: str) -> JsonObject | None:
         self._ensure_connected()
         return self._file_metadata_repo.get_file_metadata(file_path)
 
@@ -596,7 +596,7 @@ class SqliteCacheBackend:
         self._ensure_connected()
         return self._maintenance.get_health_status()
 
-    def get_table_sizes(self) -> dict[str, dict[str, JsonValue]]:
+    def get_table_sizes(self) -> dict[str, JsonObject]:
         self._ensure_connected()
         return self._maintenance.get_table_sizes()
 
@@ -930,7 +930,7 @@ class SqliteCacheBackend:
             symbols = self.search_symbols_by_file(file_path)
 
             # Boundary cast (double-hop, documented): the metadata row is typed
-            # dict[str, JsonValue] at its owner; the payload keys are the
+            # JsonObject at its owner; the payload keys are the
             # normalized file_metadata columns (schema v1.0 defaults applied).
             return cast(
                 "FileCacheData",

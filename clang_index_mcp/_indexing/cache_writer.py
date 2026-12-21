@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 from .._core import diagnostics
 
 if TYPE_CHECKING:
-    from .._core.type_aliases import JsonValue
+    from .._core.type_aliases import JsonObject, JsonValue
     from .._symbols.model import SymbolInfo
 
 # Thresholds are constructor-injectable so tests drive transitions without
@@ -99,7 +99,7 @@ class CacheWriterStats:
     last_error: WriterErrorState | None = None
     mode: str = "normal"
 
-    def as_dict(self) -> dict[str, JsonValue]:
+    def as_dict(self) -> JsonObject:
         """Return a plain dict suitable for merging into get_error_summary."""
         return {
             "write_enabled": self.write_enabled,
@@ -130,7 +130,7 @@ class _WriterCounters:
     last_probe_at: float | None = None
     last_error: WriterErrorState | None = None
     stop_requested: bool = False
-    extra: dict[str, JsonValue] = field(default_factory=dict)
+    extra: JsonObject = field(default_factory=dict)
 
 
 class CacheWriterThread:

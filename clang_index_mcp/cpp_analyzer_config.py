@@ -17,7 +17,7 @@ try:
 except ImportError:
     import diagnostics  # type: ignore[no-redef]
 
-from ._core.type_aliases import JsonValue
+from ._core.type_aliases import JsonObject
 
 
 @dataclass
@@ -229,7 +229,7 @@ class CppAnalyzerConfig:
         compile_commands = self.config.get("compile_commands", {})
 
         # Translate nested config keys to the normalized flat keys _build expects.
-        normalized: dict[str, JsonValue] = {
+        normalized: JsonObject = {
             "compile_commands_enabled": compile_commands.get("enabled", True),
             "compile_commands_path": compile_commands.get("path", "compile_commands.json"),
             "compile_commands_cache_enabled": compile_commands.get("cache_enabled", True),

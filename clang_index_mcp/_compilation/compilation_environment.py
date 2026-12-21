@@ -15,7 +15,7 @@ from .._core.file_scanner import FileScanner
 from .._persistence.persistence_context import PersistenceContext
 from .._symbols.symbol_context import SymbolContext
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject
 
 
 class CompilationEnvironment:
@@ -172,7 +172,7 @@ class CompilationEnvironment:
             file_compile_args[file_path] = args
         return file_compile_args
 
-    def get_compile_commands_stats(self) -> dict[str, JsonValue]:
+    def get_compile_commands_stats(self) -> JsonObject:
         """Get compile commands statistics"""
         # Task 3.2: Skip if CompileCommandsManager not initialized (worker mode)
         if not self.has_active_compile_commands():

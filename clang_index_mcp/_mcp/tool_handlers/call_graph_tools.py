@@ -8,7 +8,7 @@ from typing_extensions import NotRequired
 
 from mcp.types import TextContent
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject, JsonValue
 from ..context import ctx
 from ..query_policy import _create_search_result, _parse_search_scope
 from ..response_formatters import suggestions
@@ -22,14 +22,14 @@ class DictLike(Protocol):
 
     def get(self, key: str, default: _T, /) -> JsonValue | _T: ...
     def pop(self, key: str, default: _T, /) -> JsonValue | _T: ...
-    def copy(self) -> dict[str, JsonValue]: ...
+    def copy(self) -> JsonObject: ...
     def __setitem__(self, key: str, value: JsonValue, /) -> None: ...
 
 
 class CallSitesResult(TypedDict):
     """get_call_sites response payload."""
 
-    call_sites: list[dict[str, JsonValue]]
+    call_sites: list[JsonObject]
     metadata: NotRequired[dict[str, list[str]]]
 
 
@@ -41,7 +41,7 @@ class CallPathResult(TypedDict):
 
 
 async def _handle_call_graph_query(
-    arguments: dict[str, JsonValue],
+    arguments: JsonObject,
     analyzer_method: Callable[..., DictLike],
     result_key: str,
     tool_name: str,
@@ -134,7 +134,7 @@ async def _handle_call_graph_query(
 
     # Merge metadata into results dict
     output = cast(
-        dict[str, JsonValue],
+        JsonObject,
         results.copy() if isinstance(results, dict) else {result_key: results},
     )
     enhanced_dict = enhanced_result.to_dict()
@@ -146,7 +146,7 @@ async def _handle_call_graph_query(
 
 
 @guard_tool_handler("find_incoming_calls")
-async def _handle_find_incoming_calls(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_find_incoming_calls(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await _handle_call_graph_query(
@@ -160,7 +160,7 @@ async def _handle_find_incoming_calls(arguments: dict[str, JsonValue]) -> list[T
 
 
 @guard_tool_handler("get_outgoing_calls")
-async def _handle_get_outgoing_calls(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_get_outgoing_calls(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await _handle_call_graph_query(
@@ -174,7 +174,7 @@ async def _handle_get_outgoing_calls(arguments: dict[str, JsonValue]) -> list[Te
 
 
 @guard_tool_handler("get_call_sites")
-async def _handle_get_call_sites(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_get_call_sites(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
@@ -193,7 +193,7 @@ async def _handle_get_call_sites(arguments: dict[str, JsonValue]) -> list[TextCo
 
 
 @guard_tool_handler("get_call_path")
-async def _handle_get_call_path(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_get_call_path(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()

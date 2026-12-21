@@ -6,7 +6,7 @@ from typing import cast
 
 from mcp.types import TextContent
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject
 from ..context import ctx
 from ..query_policy import _create_search_result
 from ..response_formatters import suggestions
@@ -19,7 +19,7 @@ from .resilience import (
 
 
 @guard_tool_handler("search_classes")
-async def _handle_search_classes(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_search_classes(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
@@ -46,7 +46,7 @@ async def _handle_search_classes(arguments: dict[str, JsonValue]) -> list[TextCo
 
 
 @guard_tool_handler("search_functions")
-async def _handle_search_functions(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_search_functions(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
@@ -72,7 +72,7 @@ async def _handle_search_functions(arguments: dict[str, JsonValue]) -> list[Text
 
 
 @guard_tool_handler("get_class_info")
-async def _handle_get_class_info(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_get_class_info(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_query(
@@ -88,7 +88,7 @@ async def _handle_get_class_info(arguments: dict[str, JsonValue]) -> list[TextCo
 
 
 @guard_tool_handler("get_type_alias_info")
-async def _handle_get_type_alias_info(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_get_type_alias_info(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     type_name = str(arguments["type_name"])
@@ -104,7 +104,7 @@ async def _handle_get_type_alias_info(arguments: dict[str, JsonValue]) -> list[T
 
 
 @guard_tool_handler("search_symbols")
-async def _handle_search_symbols(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_search_symbols(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
@@ -124,7 +124,7 @@ async def _handle_search_symbols(arguments: dict[str, JsonValue]) -> list[TextCo
 
 
 @guard_tool_handler("find_in_file")
-async def _handle_find_in_file(arguments: dict[str, JsonValue]) -> list[TextContent]:
+async def _handle_find_in_file(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
@@ -145,9 +145,7 @@ async def _handle_find_in_file(arguments: dict[str, JsonValue]) -> list[TextCont
     )
     # But return the full results dict (with matched_files, suggestions, etc.)
     # Merge the metadata into the results dict
-    output: dict[str, JsonValue] = (
-        results.copy() if isinstance(results, dict) else {"results": results}
-    )
+    output: JsonObject = results.copy() if isinstance(results, dict) else {"results": results}
     enhanced_dict = enhanced_result.to_dict()
     if "metadata" in enhanced_dict:
         output["metadata"] = enhanced_dict["metadata"]

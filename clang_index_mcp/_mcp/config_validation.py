@@ -6,7 +6,7 @@ from typing import cast
 
 from mcp.types import TextContent
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject
 
 
 def resolve_project_root_from_config(config_file: str) -> str:
@@ -18,7 +18,7 @@ def resolve_project_root_from_config(config_file: str) -> str:
     """
     try:
         with open(config_file, "r") as f:
-            config_data: dict[str, JsonValue] = json.load(f)
+            config_data: JsonObject = json.load(f)
     except Exception as e:
         raise ValueError(f"reading config file: {e}") from e
 
