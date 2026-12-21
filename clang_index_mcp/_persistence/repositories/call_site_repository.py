@@ -39,7 +39,7 @@ def _row_to_call_site_dict(row: sqlite3.Row, usr_keys: tuple[str, ...] = ()) -> 
             "template_project_types": row["template_project_types"],
         }
     )
-    return cast("CallSiteDict", cast(object, result))
+    return cast(CallSiteDict, cast(object, result))
 
 
 class CallSiteRepository(BaseRepository):
