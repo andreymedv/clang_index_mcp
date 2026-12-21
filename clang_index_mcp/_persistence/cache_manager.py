@@ -12,8 +12,8 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Callable, Literal, Optional, TypeVar, cast
 
 from .._core.error_tracking import operation_class
-from .._core.type_aliases import JsonValue
-from .._indexing.ports.cache_backend import CacheBackend
+from .._core.type_aliases import JsonObject, JsonValue
+from .._indexing.ports.cache_backend import CacheBackend, CachePayload, FileCacheData
 from .._persistence.cache_validation_context import CacheValidationContext
 from .._persistence.degradation import (
     DEFAULT_COOLDOWN_SECONDS,
@@ -626,7 +626,7 @@ class CacheManager:
         compile_commands_path: Path | None = None,
         compile_commands_mtime: float | None = None,
         validation_context: CacheValidationContext | None = None,
-    ) -> dict[str, object] | None:
+    ) -> CachePayload | None:
         """Load cache if it exists and is valid, checking for configuration changes"""
         if validation_context is not None:
             config_file_path = validation_context.config_file_path
@@ -678,7 +678,7 @@ class CacheManager:
 
     def load_file_cache(
         self, file_path: str, current_hash: str, compile_args_hash: str | None = None
-    ) -> dict[str, object] | None:
+    ) -> FileCacheData | None:
         """Load cached data for a file if hash matches"""
         outcome = self._safe_backend_call(
             "load_file_cache",
@@ -734,7 +734,7 @@ class CacheManager:
         except Exception:
             pass  # Silently fail for progress tracking
 
-    def load_progress(self) -> dict[str, JsonValue] | None:
+    def load_progress(self) -> JsonObject | None:
         """Load indexing progress if available"""
         try:
             progress_file = self.cache_dir / "indexing_progress.json"
@@ -742,12 +742,12 @@ class CacheManager:
                 return None
 
             with open(progress_file, "r") as f:
-                data: dict[str, JsonValue] = json.load(f)
+                data: JsonObject = json.load(f)
                 return data
         except Exception:
             return None
 
-    def get_error_summary(self) -> dict[str, JsonValue]:
+    def get_error_summary(self) -> JsonObject:
         """
         Get summary of cache errors and health status.
 
@@ -832,10 +832,10 @@ class CacheManager:
         query = self._channel_method("get_and_clear_degraded")
         return bool(query(operation)) if query is not None else False
 
-    def last_error_for(self, operation: str) -> object | None:
+    def last_error_for(self, operation: str) -> JsonObject | None:
         """Return the most recent backend error state for one operation."""
         query = self._channel_method("last_error_for")
-        return query(operation) if query is not None else None
+        return cast("JsonObject | None", query(operation)) if query is not None else None
 
     def record_recovery_outcome(self, operation: str, attempted: bool, succeeded: bool) -> None:
         """Record a recovery attempt outcome in the error-state channel."""
@@ -888,7 +888,7 @@ class CacheManager:
 
     def get_parse_errors(
         self, limit: int | None = None, file_path_filter: str | None = None
-    ) -> list[dict[str, JsonValue]]:
+    ) -> list[JsonObject]:
         """Get parse errors from the error log.
 
         Args:
@@ -932,7 +932,7 @@ class CacheManager:
             print(f"Failed to load parse errors: {e}", file=sys.stderr)
             return []
 
-    def get_parse_error_summary(self) -> dict[str, object]:
+    def get_parse_error_summary(self) -> JsonObject:
         """Get a summary of parse errors for developer analysis.
 
         Returns:
@@ -953,8 +953,8 @@ class CacheManager:
         return {
             "total_errors": len(errors),
             "unique_files": len(files_with_errors),
-            "error_types": dict(error_types),
-            "recent_errors": recent_errors,
+            "error_types": cast(JsonValue, dict(error_types)),
+            "recent_errors": cast(JsonValue, recent_errors),
             "error_log_path": str(self.error_log_path),
         }
 
@@ -1058,7 +1058,7 @@ class CacheManager:
         # phrase "alias lookup unavailable" honestly (empty vs unavailable).
         return self._map_outcome("get_canonical_for_alias", outcome, None)
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, JsonValue] | None:
+    def get_type_alias_info(self, type_name: str) -> JsonObject | None:
         """
         Get high-level information for a known type alias from the cache.
 
@@ -1070,11 +1070,11 @@ class CacheManager:
         )
         # Same empty-vs-unavailable rule as get_canonical_for_alias.
         return cast(
-            "dict[str, JsonValue] | None",
+            "JsonObject | None",
             self._map_outcome("get_type_alias_info", outcome, None),
         )
 
-    def get_type_alias_details(self, alias_names: list[str]) -> list[dict[str, JsonValue]]:
+    def get_type_alias_details(self, alias_names: list[str]) -> list[JsonObject]:
         """
         Get detailed records for a list of alias names from the cache.
 
@@ -1085,7 +1085,7 @@ class CacheManager:
             "get_type_alias_details", lambda: self.backend.get_type_alias_details(alias_names)
         )
         return cast(
-            list[dict[str, JsonValue]],
+            list[JsonObject],
             self._map_outcome("get_type_alias_details", outcome, []),
         )
 

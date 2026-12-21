@@ -22,6 +22,48 @@ class SessionData(TypedDict):
     version: NotRequired[str]
 
 
+def _as_session_data(payload: object) -> SessionData | None:
+    """Validate a decoded session payload against ``SessionData``'s declared shape.
+
+    Declared fields must have the exact runtime types the ``SessionData``
+    TypedDict declares (``NotRequired`` fields may be absent, but not mistyped);
+    unknown extra keys are ignored. Returns the validated fields as
+    ``SessionData``, or ``None`` with a warning if the payload does not match.
+    """
+    if not isinstance(payload, dict):
+        diagnostics.warning("Invalid session file format")
+        return None
+
+    if "config_file" not in payload:
+        diagnostics.warning("Session missing config_file")
+        return None
+    if not isinstance(payload["config_file"], str):
+        diagnostics.warning("Session config_file is not a string")
+        return None
+
+    # JSON -> SessionData boundary: deliberately no cast here. ``dict`` and
+    # ``TypedDict`` are mutually unassignable, and a single ``cast()`` across
+    # them is rejected by reportInvalidCast (only the double hop
+    # ``cast(SessionData, cast(object, ...))`` type-checks). Instead every
+    # declared field is runtime-checked above and the typed dict is assembled
+    # from the checked subscripts, so the result is validated, not asserted.
+    session: SessionData = {"config_file": payload["config_file"]}
+
+    if "last_accessed" in payload:
+        if not isinstance(payload["last_accessed"], str):
+            diagnostics.warning("Session last_accessed is not a string")
+            return None
+        session["last_accessed"] = payload["last_accessed"]
+
+    if "version" in payload:
+        if not isinstance(payload["version"], str):
+            diagnostics.warning("Session version is not a string")
+            return None
+        session["version"] = payload["version"]
+
+    return session
+
+
 class SessionManager:
     """Manages persistent session state across server restarts"""
 
@@ -76,25 +118,23 @@ class SessionManager:
                 return None
 
             with open(self.session_file, "r", encoding="utf-8") as f:
-                session_data = json.load(f)
-
-            # Validate session data
-            if not isinstance(session_data, dict):
-                diagnostics.warning("Invalid session file format")
-                return None
-
-            if "config_file" not in session_data:
-                diagnostics.warning("Session missing config_file")
+                # The one boundary cast: stdlib types json.load as returning Any,
+                # and an Any expression is only absorbable via a cast operand
+                # (binding or passing it reports reportAny). Nothing is asserted
+                # blindly here -- _as_session_data validates the payload at
+                # runtime before it is typed as SessionData.
+                session = _as_session_data(cast(object, json.load(f)))
+            if session is None:
                 return None
 
             # Check if config file still exists
-            config_file = Path(session_data["config_file"])
+            config_file = Path(session["config_file"])
             if not config_file.exists() or not config_file.is_file():
                 diagnostics.info(f"Saved config file no longer exists: {config_file}")
                 return None
 
-            diagnostics.debug(f"Loaded session: {session_data['config_file']}")
-            return cast(SessionData, cast(object, session_data))
+            diagnostics.debug(f"Loaded session: {session['config_file']}")
+            return session
 
         except Exception as e:
             diagnostics.warning(f"Failed to load session: {e}")

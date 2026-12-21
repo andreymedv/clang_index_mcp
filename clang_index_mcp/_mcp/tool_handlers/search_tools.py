@@ -2,11 +2,11 @@
 
 import asyncio
 import json
-from typing import Literal, Protocol, TypeVar, overload
+from typing import cast
 
 from mcp.types import TextContent
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject
 from ..context import ctx
 from ..query_policy import _create_search_result
 from ..response_formatters import suggestions
@@ -17,45 +17,23 @@ from .resilience import (
     guard_tool_handler,
 )
 
-_T = TypeVar("_T")
-
-
-class SearchArguments(Protocol):
-    """Tool arguments accessed by the search handlers."""
-
-    def __getitem__(self, key: str, /) -> str: ...
-
-    @overload
-    def get(self, key: Literal["max_results"], default: None = None, /) -> int | None: ...
-    @overload
-    def get(self, key: Literal["symbol_types"], /) -> list[str] | None: ...
-
-    @overload
-    def get(
-        self, key: Literal["file_name", "namespace", "class_name", "signature_pattern"], /
-    ) -> str | None: ...
-    @overload
-    def get(self, key: str, /) -> object: ...
-    @overload
-    def get(self, key: str, default: _T, /) -> _T: ...
-
 
 @guard_tool_handler("search_classes")
-async def _handle_search_classes(arguments: SearchArguments) -> list[TextContent]:
+async def _handle_search_classes(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
         arguments=arguments,
         analyzer_method=lambda project_only: analyzer.search_classes(
-            arguments["symbol_name"],
+            str(arguments["symbol_name"]),
             project_only,
-            arguments.get("file_name"),
-            arguments.get("namespace"),
-            arguments.get("max_results"),
-            arguments.get("include_base_classes", True),
+            cast(str | None, arguments.get("file_name")),
+            cast(str | None, arguments.get("namespace")),
+            cast(int | None, arguments.get("max_results")),
+            cast(bool, arguments.get("include_base_classes", True)),
         ),
         tool_name="search_classes",
-        max_results=arguments.get("max_results"),
+        max_results=cast(int | None, arguments.get("max_results")),
         next_steps_func=lambda results, **kw: (
             suggestions.for_search_classes(
                 results,
@@ -68,23 +46,23 @@ async def _handle_search_classes(arguments: SearchArguments) -> list[TextContent
 
 
 @guard_tool_handler("search_functions")
-async def _handle_search_functions(arguments: SearchArguments) -> list[TextContent]:
+async def _handle_search_functions(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
         arguments=arguments,
         analyzer_method=lambda project_only: analyzer.search_functions(
-            arguments["symbol_name"],
+            str(arguments["symbol_name"]),
             project_only,
-            arguments.get("class_name"),
-            arguments.get("file_name"),
-            arguments.get("namespace"),
-            arguments.get("max_results"),
-            arguments.get("signature_pattern"),
-            arguments.get("include_attributes", False),
+            cast(str | None, arguments.get("class_name")),
+            cast(str | None, arguments.get("file_name")),
+            cast(str | None, arguments.get("namespace")),
+            cast(int | None, arguments.get("max_results")),
+            cast(str | None, arguments.get("signature_pattern")),
+            cast(bool, arguments.get("include_attributes", False)),
         ),
         tool_name="search_functions",
-        max_results=arguments.get("max_results"),
+        max_results=cast(int | None, arguments.get("max_results")),
         next_steps_func=lambda results, **kw: (
             suggestions.for_search_functions(
                 results,
@@ -94,7 +72,7 @@ async def _handle_search_functions(arguments: SearchArguments) -> list[TextConte
 
 
 @guard_tool_handler("get_class_info")
-async def _handle_get_class_info(arguments: SearchArguments) -> list[TextContent]:
+async def _handle_get_class_info(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_query(
@@ -110,7 +88,7 @@ async def _handle_get_class_info(arguments: SearchArguments) -> list[TextContent
 
 
 @guard_tool_handler("get_type_alias_info")
-async def _handle_get_type_alias_info(arguments: SearchArguments) -> list[TextContent]:
+async def _handle_get_type_alias_info(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     type_name = str(arguments["type_name"])
@@ -126,32 +104,32 @@ async def _handle_get_type_alias_info(arguments: SearchArguments) -> list[TextCo
 
 
 @guard_tool_handler("search_symbols")
-async def _handle_search_symbols(arguments: SearchArguments) -> list[TextContent]:
+async def _handle_search_symbols(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     return await execute_analyzer_search(
         arguments=arguments,
         analyzer_method=lambda project_only: analyzer.search_symbols(
-            arguments["symbol_name"],
+            str(arguments["symbol_name"]),
             project_only,
-            arguments.get("symbol_types"),
-            arguments.get("namespace"),
-            arguments.get("max_results"),
-            arguments.get("signature_pattern"),
+            cast(list[str] | None, arguments.get("symbol_types")),
+            cast(str | None, arguments.get("namespace")),
+            cast(int | None, arguments.get("max_results")),
+            cast(str | None, arguments.get("signature_pattern")),
         ),
         tool_name="search_symbols",
-        max_results=arguments.get("max_results"),
+        max_results=cast(int | None, arguments.get("max_results")),
         use_tool_execution_context=False,
     )
 
 
 @guard_tool_handler("find_in_file")
-async def _handle_find_in_file(arguments: SearchArguments) -> list[TextContent]:
+async def _handle_find_in_file(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
-    file_path = arguments["file_path"]
-    pattern = arguments["pattern"]
+    file_path = str(arguments["file_path"])
+    pattern = str(arguments["pattern"])
     # Run synchronous method in executor to avoid blocking event loop
     with ctx.state_manager.tool_execution():
         results = await loop.run_in_executor(
@@ -167,9 +145,7 @@ async def _handle_find_in_file(arguments: SearchArguments) -> list[TextContent]:
     )
     # But return the full results dict (with matched_files, suggestions, etc.)
     # Merge the metadata into the results dict
-    output: dict[str, JsonValue] = (
-        results.copy() if isinstance(results, dict) else {"results": results}
-    )
+    output: JsonObject = results.copy() if isinstance(results, dict) else {"results": results}
     enhanced_dict = enhanced_result.to_dict()
     if "metadata" in enhanced_dict:
         output["metadata"] = enhanced_dict["metadata"]

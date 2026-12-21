@@ -10,7 +10,7 @@ from .._search.pattern_matcher import matches_qualified_pattern
 from .._search.ports.search_deps import SearchCacheManager, SearchDependencies
 from .._symbols.model import SymbolInfo
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject, JsonValue
 
 
 def get_alias_details_from_db(
@@ -22,7 +22,7 @@ def get_alias_details_from_db(
 
 def get_info_for_known_alias(
     type_name: str, cache_manager: SearchCacheManager
-) -> dict[str, JsonValue] | None:
+) -> JsonObject | None:
     """Attempt to get type alias info from the cache if type_name is a known alias."""
     return cache_manager.get_type_alias_info(type_name)
 
@@ -43,7 +43,7 @@ def find_type_matches(
     return matches
 
 
-def check_type_ambiguity(type_name: str, matches: list[SymbolInfo]) -> dict[str, JsonValue] | None:
+def check_type_ambiguity(type_name: str, matches: list[SymbolInfo]) -> JsonObject | None:
     """Check for ambiguity among matches and return error dict if ambiguous."""
     if len(matches) > 1:
         unique_qualified_names = {m.qualified_name if m.qualified_name else m.name for m in matches}
@@ -69,7 +69,7 @@ def check_type_ambiguity(type_name: str, matches: list[SymbolInfo]) -> dict[str,
 def get_type_alias_info(
     type_name: str,
     context: SearchDependencies,
-) -> dict[str, JsonValue]:
+) -> JsonObject:
     """Get comprehensive type alias information."""
     input_canonical = context.cache_manager.get_canonical_for_alias(type_name)
     input_was_alias = False

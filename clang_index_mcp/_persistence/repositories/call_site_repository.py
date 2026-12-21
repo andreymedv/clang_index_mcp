@@ -2,7 +2,9 @@
 
 import sqlite3
 import time
+from typing import cast
 
+from ..._symbols.model import CallSiteDict
 from .base import BaseRepository
 
 try:
@@ -11,8 +13,16 @@ except ImportError:
     import diagnostics  # type: ignore[no-redef]
 
 
-def _row_to_call_site_dict(row: sqlite3.Row, usr_keys: tuple[str, ...] = ()) -> dict[str, object]:
+def _row_to_call_site_dict(row: sqlite3.Row, usr_keys: tuple[str, ...] = ()) -> CallSiteDict:
     """Convert a call_sites result row to a dict of the mapped columns.
+
+    Boundary cast (double-hop, documented): the caller/callee point queries
+    SELECT only the non-query-side USR column, so their rows carry a strict
+    subset of the ``CallSiteDict`` keys. Live consumers never read the absent
+    key: ``CallGraphAnalyzer._get_call_sites_for`` reconstructs it from the
+    query argument and ``_find_related_usrs`` reads only the present key (a
+    runtime SELECT change is out of scope). ``restore_call_sites`` — the only
+    both-key consumer — has no callers and is fed full-shaped payloads.
 
     Args:
         row: Query result row.
@@ -29,13 +39,13 @@ def _row_to_call_site_dict(row: sqlite3.Row, usr_keys: tuple[str, ...] = ()) -> 
             "template_project_types": row["template_project_types"],
         }
     )
-    return result
+    return cast("CallSiteDict", cast(object, result))
 
 
 class CallSiteRepository(BaseRepository):
     """Handles call site persistence: batch insert, query by caller/callee, delete."""
 
-    def save_call_sites_batch(self, call_sites: list[dict[str, object]]) -> int:
+    def save_call_sites_batch(self, call_sites: list[CallSiteDict]) -> int:
         """Batch insert call sites in a single transaction (C6)."""
         if not call_sites:
             return 0
@@ -69,7 +79,7 @@ class CallSiteRepository(BaseRepository):
             diagnostics.error(f"Failed to batch save {len(call_sites)} call sites: {e}")
             return 0
 
-    def get_call_sites_for_caller(self, caller_usr: str) -> list[dict[str, object]]:
+    def get_call_sites_for_caller(self, caller_usr: str) -> list[CallSiteDict]:
         """Get all call sites from a specific caller function."""
         try:
             cursor = self.conn.execute(
@@ -87,7 +97,7 @@ class CallSiteRepository(BaseRepository):
             diagnostics.error(f"Failed to get call sites for caller {caller_usr}: {e}")
             return []
 
-    def get_call_sites_for_callee(self, callee_usr: str) -> list[dict[str, object]]:
+    def get_call_sites_for_callee(self, callee_usr: str) -> list[CallSiteDict]:
         """Get all call sites to a specific callee function."""
         try:
             cursor = self.conn.execute(
@@ -107,7 +117,7 @@ class CallSiteRepository(BaseRepository):
 
     def get_template_mediated_call_sites(
         self, caller_usrs: list[str], callee_usr: str
-    ) -> list[dict[str, object]]:
+    ) -> list[CallSiteDict]:
         """Get call sites between callers and callee that have template metadata."""
         if not caller_usrs:
             return []
@@ -153,7 +163,7 @@ class CallSiteRepository(BaseRepository):
             diagnostics.error(f"Failed to delete call sites for USR {usr}: {e}")
             return 0
 
-    def load_all_call_sites(self) -> list[dict[str, object]]:
+    def load_all_call_sites(self) -> list[CallSiteDict]:
         """Load all call sites from the database."""
         try:
             cursor = self.conn.execute("""
@@ -161,7 +171,7 @@ class CallSiteRepository(BaseRepository):
                 FROM call_sites
                 ORDER BY file, line
                 """)
-            return [
+            sites: list[CallSiteDict] = [
                 {
                     "caller_usr": row["caller_usr"],
                     "callee_usr": row["callee_usr"],
@@ -171,6 +181,7 @@ class CallSiteRepository(BaseRepository):
                 }
                 for row in cursor.fetchall()
             ]
+            return sites
         except Exception as e:
             diagnostics.error(f"Failed to load call sites from database: {e}")
             return []

@@ -108,6 +108,10 @@ work from growing the import graph:
   invariance) may declare a deliberately looser local alias under a **different**
   name with a comment — see `_mcp/tool_handlers/resilience.py::ObjectPayload`.
 
+- The canonical worker task result tuple lives in
+  `clang_index_mcp/_indexing/worker_types.py` (`WorkerTaskResult`); import it
+  from there — never redefine the structural tuple.
+
 ### Verifying a change
 
 Run these after adding or moving imports:

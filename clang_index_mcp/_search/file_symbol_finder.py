@@ -16,7 +16,7 @@ from .._search.search_engine import ClassResult, FunctionResult, SearchEngine, S
 from .._symbols.model import SymbolInfo
 from .ports.search_deps import SearchCompilationEnv, SearchDependencies
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject
 
 
 class FileIndexStore(Protocol):
@@ -113,7 +113,7 @@ def find_in_files_glob(
     symbol_pattern: str,
     context: SearchDependencies,
     search_engine: SearchEngine,
-) -> dict[str, JsonValue]:
+) -> JsonObject:
     """Search for symbols in files matching a glob pattern."""
     symbol_store = context.symbol_store
     assert symbol_store is not None
@@ -129,7 +129,7 @@ def find_in_files_glob(
             "suggestions": get_path_suggestions(glob_pattern, context),
             "message": f"No files found matching glob pattern '{glob_pattern}'",
         }
-        return cast(dict[str, JsonValue], empty_payload)
+        return cast(JsonObject, empty_payload)
 
     all_classes, all_functions = _search_all_symbols(symbol_pattern, search_engine)
 
@@ -144,7 +144,7 @@ def find_in_files_glob(
             f"matching '{glob_pattern}'"
         ),
     }
-    return cast(dict[str, JsonValue], payload)
+    return cast(JsonObject, payload)
 
 
 def resolve_file_path(file_path: str, project_root: str | None) -> str | None:
@@ -181,7 +181,7 @@ def find_in_file_exact(
     pattern: str,
     context: SearchDependencies,
     search_engine: SearchEngine,
-) -> dict[str, JsonValue]:
+) -> JsonObject:
     """Search for symbols in a specific file (exact or suffix match)."""
     results: list[ClassResult | FunctionResult] = []
     matched_file = None
@@ -204,7 +204,7 @@ def find_in_file_exact(
             "matched_files": [matched_file] if matched_file else [],
             "message": f"Found {len(results)} symbols in '{file_path}'",
         }
-        return cast(dict[str, JsonValue], payload)
+        return cast(JsonObject, payload)
     else:
         suggestions = get_path_suggestions(file_path, context)
         empty_payload: dict[str, object] = {
@@ -215,7 +215,7 @@ def find_in_file_exact(
                 f"No file found matching '{file_path}'. See suggestions for similar paths."
             ),
         }
-        return cast(dict[str, JsonValue], empty_payload)
+        return cast(JsonObject, empty_payload)
 
 
 def get_path_suggestions(
@@ -258,7 +258,7 @@ def find_in_file(
     pattern: str,
     context: SearchDependencies,
     search_engine: SearchEngine,
-) -> dict[str, JsonValue]:
+) -> JsonObject:
     """Search for symbols within a specific file or files matching a glob pattern."""
     glob_chars = set("*?[]")
     is_glob = any(c in file_path for c in glob_chars)
@@ -393,7 +393,7 @@ async def get_files_containing_symbol(
     symbol_kind: str | None,
     project_only: bool,
     context: SearchDependencies,
-) -> dict[str, JsonValue]:
+) -> JsonObject:
     """Get all files that contain references to or define a symbol."""
     symbol_store = cast(FileIndexStore, cast(object, context.symbol_store))
     assert symbol_store is not None
@@ -440,4 +440,4 @@ async def get_files_containing_symbol(
         "files": file_list,
         "total_references": total_refs,
     }
-    return cast(dict[str, JsonValue], payload)
+    return cast(JsonObject, payload)

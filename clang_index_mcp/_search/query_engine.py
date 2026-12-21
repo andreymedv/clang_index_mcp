@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING, TypedDict, TypeVar, cast
 from typing_extensions import NotRequired
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject
 from .._search.file_symbol_finder import find_in_file, get_files_containing_symbol
 from .._search.hierarchy_analyzer import get_class_hierarchy
 from .._search.ports.search_deps import SearchDependencies
@@ -182,7 +182,7 @@ class QueryEngine(SearchDependencies):
         namespace: str | None = None,
         max_results: int | None = None,
         include_base_classes: bool = True,
-    ) -> list[dict[str, JsonValue]] | tuple[list[dict[str, JsonValue]], int]:
+    ) -> list[JsonObject] | tuple[list[JsonObject], int]:
         """Search for classes matching pattern"""
         criteria = SearchCriteria(
             pattern=pattern,
@@ -210,7 +210,7 @@ class QueryEngine(SearchDependencies):
         max_results: int | None = None,
         signature_pattern: str | None = None,
         include_attributes: bool = False,
-    ) -> list[dict[str, JsonValue]] | tuple[list[dict[str, JsonValue]], int]:
+    ) -> list[JsonObject] | tuple[list[JsonObject], int]:
         """Search for functions matching pattern, optionally within a specific class"""
         criteria = SearchCriteria(
             pattern=pattern,
@@ -246,7 +246,7 @@ class QueryEngine(SearchDependencies):
 
             return cast(dict[str, int], stats)
 
-    def get_class_info(self, class_name: str) -> dict[str, JsonValue] | None:
+    def get_class_info(self, class_name: str) -> JsonObject | None:
         """Get detailed information about a specific class, including direct derived classes."""
         result = self.search_engine.get_class_info(class_name)
         if result and "error" not in result:
@@ -259,7 +259,7 @@ class QueryEngine(SearchDependencies):
                 symbol_store=self.symbol_store,
                 index_lock=self.concurrency.index_lock,
             )
-        return cast(dict[str, JsonValue] | None, cast(object, result))
+        return cast(JsonObject | None, cast(object, result))
 
     def get_function_signature(
         self, function_name: str, class_name: str | None = None
@@ -275,7 +275,7 @@ class QueryEngine(SearchDependencies):
         namespace: str | None = None,
         max_results: int | None = None,
         signature_pattern: str | None = None,
-    ) -> dict[str, list[dict[str, JsonValue]]] | tuple[dict[str, list[dict[str, JsonValue]]], int]:
+    ) -> dict[str, list[JsonObject]] | tuple[dict[str, list[JsonObject]], int]:
         """Search for all symbols (classes and functions) matching pattern."""
         criteria = SearchCriteria(
             pattern=pattern,
@@ -285,7 +285,7 @@ class QueryEngine(SearchDependencies):
             max_results=max_results,
             signature_pattern=signature_pattern,
         )
-        empty_result: dict[str, list[dict[str, JsonValue]]] = {"classes": [], "functions": []}
+        empty_result: dict[str, list[JsonObject]] = {"classes": [], "functions": []}
         return self._guarded_search(
             criteria,
             "search_symbols",
@@ -294,17 +294,17 @@ class QueryEngine(SearchDependencies):
             empty_result,
         )
 
-    def get_type_alias_info(self, type_name: str) -> dict[str, JsonValue]:
+    def get_type_alias_info(self, type_name: str) -> JsonObject:
         """Get comprehensive type alias information."""
         return get_type_alias_info(type_name, self)
 
-    def find_in_file(self, file_path: str, pattern: str) -> dict[str, JsonValue]:
+    def find_in_file(self, file_path: str, pattern: str) -> JsonObject:
         """Search for symbols within a specific file or files matching a glob pattern."""
         return find_in_file(file_path, pattern, self, self.search_engine)
 
     async def get_files_containing_symbol(
         self, symbol_name: str, symbol_kind: str | None = None, project_only: bool = True
-    ) -> dict[str, JsonValue]:
+    ) -> JsonObject:
         """Get all files that contain references to or define a symbol."""
         return await get_files_containing_symbol(symbol_name, symbol_kind, project_only, self)
 
@@ -330,12 +330,10 @@ class QueryEngine(SearchDependencies):
 
         return template_analyzer.parse_template_args(args_str)
 
-    def get_derived_classes(
-        self, class_name: str, project_only: bool = True
-    ) -> list[dict[str, JsonValue]]:
+    def get_derived_classes(self, class_name: str, project_only: bool = True) -> list[JsonObject]:
         """Get all classes that derive from the given class."""
         return cast(
-            list[dict[str, JsonValue]],
+            list[JsonObject],
             get_derived_classes(
                 class_name,
                 project_only=project_only,
@@ -351,10 +349,10 @@ class QueryEngine(SearchDependencies):
         max_depth: int | None = None,
         direction: str = "both",
         edge_scope: str = "path",
-    ) -> dict[str, JsonValue]:
+    ) -> JsonObject:
         """Get the inheritance graph for a class as a flat adjacency list."""
         return cast(
-            dict[str, JsonValue],
+            JsonObject,
             cast(
                 object,
                 get_class_hierarchy(

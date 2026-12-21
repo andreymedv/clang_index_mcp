@@ -3,12 +3,12 @@
 import asyncio
 import json
 from datetime import datetime
-from typing import Protocol, TypeVar, cast, overload
+from typing import cast
 
 from mcp.types import TextContent
 
 from ..._core import diagnostics
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject
 from ..._symbols.indexing_callbacks import IndexingCallbacks
 from ...cpp_analyzer import CppAnalyzer
 from ..config_validation import _validate_config_file, resolve_project_root_from_config
@@ -18,20 +18,9 @@ from ..state_manager import AnalyzerState, BackgroundIndexer, IndexingProgress
 from ..tool_call_logger import ToolCallLogger
 from .resilience import guard_tool_handler
 
-_T = TypeVar("_T")
-
-
-class ProjectArguments(Protocol):
-    """Tool arguments accessed by the project lifecycle handlers."""
-
-    @overload
-    def get(self, key: str, /) -> object: ...
-    @overload
-    def get(self, key: str, default: _T, /) -> JsonValue | _T: ...
-
 
 @guard_tool_handler("set_project_directory")
-async def _handle_set_project_directory(arguments: ProjectArguments) -> list[TextContent]:
+async def _handle_set_project_directory(arguments: JsonObject) -> list[TextContent]:
     config_file_raw = arguments.get("config_file")
     auto_refresh = arguments.get("auto_refresh", True)
 
@@ -177,7 +166,7 @@ async def _run_background_refresh(refresh_mode: str):
 
 
 @guard_tool_handler("refresh_project")
-async def _handle_refresh_project(arguments: ProjectArguments) -> list[TextContent]:
+async def _handle_refresh_project(arguments: JsonObject) -> list[TextContent]:
     """Handle refresh_project: trigger incremental or full re-indexing."""
     # 1. If analyzer is None, try to resume session from last used config
     if not await _ensure_analyzer_resumed():
@@ -216,7 +205,7 @@ async def _handle_refresh_project(arguments: ProjectArguments) -> list[TextConte
 
 
 @guard_tool_handler("check_system_status")
-async def _handle_check_system_status(arguments: ProjectArguments) -> list[TextContent]:
+async def _handle_check_system_status(arguments: JsonObject) -> list[TextContent]:
     # Combined server diagnostics and indexing status
     status_dict = ctx.state_manager.get_status_dict()
     status_dict["analyzer_type"] = "python_enhanced"
@@ -251,7 +240,7 @@ async def _handle_check_system_status(arguments: ProjectArguments) -> list[TextC
 
 
 @guard_tool_handler("wait_for_indexing")
-async def _handle_wait_for_indexing(arguments: ProjectArguments) -> list[TextContent]:
+async def _handle_wait_for_indexing(arguments: JsonObject) -> list[TextContent]:
     loop = asyncio.get_event_loop()
     # Internal handler - used by sync_project and tests
     timeout = cast(float, arguments.get("timeout", 60.0))

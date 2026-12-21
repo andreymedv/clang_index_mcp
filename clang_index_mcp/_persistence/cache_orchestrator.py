@@ -8,9 +8,10 @@ Manages cache loading/saving, file caching, header tracking, and progress summar
 import json
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, cast
 
 from .._core import diagnostics
+from .._indexing.ports.cache_backend import FileCacheData
 from .._persistence.cache_validation_context import CacheValidationContext
 from .._persistence.header_tracker import HeaderProcessingTracker
 
@@ -23,15 +24,6 @@ if TYPE_CHECKING:
     from .._symbols.model import SymbolInfo
     from .._symbols.symbol_index_store import SymbolIndexStore
     from ..cpp_analyzer_config import CppAnalyzerConfig
-
-
-class FileCacheData(TypedDict):
-    """Cached per-file parse result loaded from the file cache."""
-
-    symbols: "list[SymbolInfo]"
-    success: bool
-    error_message: str | None
-    retry_count: int
 
 
 class CacheOrchestrator:
@@ -307,10 +299,7 @@ class CacheOrchestrator:
         Returns:
             Dict with 'symbols', 'success', 'error_message', 'retry_count' or None
         """
-        return cast(
-            FileCacheData | None,
-            self.cache_manager.load_file_cache(file_path, current_hash, compile_args_hash),
-        )
+        return self.cache_manager.load_file_cache(file_path, current_hash, compile_args_hash)
 
     def try_load_cached_index(
         self, file_path: str, current_hash: str, compile_args_hash: str, force: bool
@@ -450,7 +439,12 @@ class CacheOrchestrator:
                 self.cache_loaded = False
                 return False
 
-            self.symbol_store.populate_indexes_from_cache(cache_data)
+            # Boundary cast (double-hop, documented): the symbol store intake is
+            # typed dict[str, Any] (its owner) and TypedDicts are not
+            # assignable to plain dicts; payload keys are read via .get there.
+            self.symbol_store.populate_indexes_from_cache(
+                cast("dict[str, object]", cast(object, cache_data))
+            )
             self.symbol_store.rebuild_auxiliary_structures()
 
             # Memory optimization: call sites are now loaded LAZILY on-demand

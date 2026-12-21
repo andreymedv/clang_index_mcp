@@ -2,7 +2,7 @@
 
 import time
 
-from ..._core.type_aliases import JsonValue
+from ..._core.type_aliases import JsonObject
 from .base import BaseRepository
 
 try:
@@ -50,7 +50,7 @@ class FileMetadataRepository(BaseRepository):
             diagnostics.error(f"Failed to update file metadata for {file_path}: {e}")
             return False
 
-    def get_file_metadata(self, file_path: str) -> dict[str, JsonValue] | None:
+    def get_file_metadata(self, file_path: str) -> JsonObject | None:
         """Get metadata for a file."""
         try:
             cursor = self.conn.execute(
@@ -58,7 +58,7 @@ class FileMetadataRepository(BaseRepository):
             )
             row = cursor.fetchone()
             if row:
-                result: dict[str, JsonValue] = {
+                result: JsonObject = {
                     "file_path": row["file_path"],
                     "file_hash": row["file_hash"],
                     "compile_args_hash": row["compile_args_hash"],

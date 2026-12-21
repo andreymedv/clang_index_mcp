@@ -9,7 +9,7 @@ Provides alternative output formats for class hierarchy data:
 
 from typing import TypedDict, cast
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject, JsonValue
 
 
 class HierarchyClassInfo(TypedDict, total=False):
@@ -27,7 +27,7 @@ class HierarchyData(TypedDict, total=False):
 
 
 def convert_hierarchy_format(
-    hierarchy: dict[str, JsonValue],
+    hierarchy: JsonObject,
     output_format: str,
 ) -> str:
     """Convert hierarchy data to specified output format.
@@ -59,7 +59,7 @@ def convert_hierarchy_format(
     return json.dumps(hierarchy, indent=2)
 
 
-def _format_compact_json(hierarchy: dict[str, JsonValue]) -> str:
+def _format_compact_json(hierarchy: JsonObject) -> str:
     """Format hierarchy as compact JSON with abbreviated keys."""
     import json
 
@@ -195,7 +195,7 @@ def _generate_cpp_lines(
     return lines
 
 
-def _format_cpp_pseudocode(hierarchy: dict[str, JsonValue], include_meta: bool = False) -> str:
+def _format_cpp_pseudocode(hierarchy: JsonObject, include_meta: bool = False) -> str:
     """Format hierarchy as C++ pseudocode.
 
     Outputs classes in topological order (bases before derived) with

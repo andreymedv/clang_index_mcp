@@ -1,22 +1,9 @@
 """Call graph analysis for C++ code."""
 
 from typing import Protocol, TypedDict, cast
-from typing_extensions import NotRequired
 
-from .._symbols.model import SymbolInfo
+from .._symbols.model import CallSiteDict, SymbolInfo
 from .._symbols.ports.parser import CallSiteRecord
-
-
-class CallSiteDict(TypedDict):
-    """Call site payload stored in and restored from SQLite."""
-
-    caller_usr: str
-    callee_usr: str
-    file: str
-    line: int
-    column: int | None
-    display_name: NotRequired[str | None]
-    template_project_types: NotRequired[str | None]
 
 
 class CallStatistics(TypedDict):
@@ -33,7 +20,7 @@ class CallStatistics(TypedDict):
 class CallSiteBackend(Protocol):
     """Backend interface used for lazy call site loading."""
 
-    def delete_call_sites_by_usr(self, usr: str) -> None: ...
+    def delete_call_sites_by_usr(self, usr: str) -> int: ...
 
     def get_call_sites_for_caller(self, caller_usr: str) -> list[CallSiteDict]: ...
 

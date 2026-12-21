@@ -13,7 +13,7 @@ from typing import Protocol, cast
 from .._indexing.progress import IndexingProgress
 from .._symbols.indexing_callbacks import IndexingCallbacks
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject, JsonValue
 
 
 class AnalyzerLike(Protocol):
@@ -391,7 +391,7 @@ class EnhancedQueryResult:
         self.extra_metadata: dict[str, object] = extra_metadata or {}
         self.next_steps: list[str] = next_steps or []
 
-    def to_dict(self) -> dict[str, JsonValue]:
+    def to_dict(self) -> JsonObject:
         """Convert to dictionary for JSON serialization.
 
         Returns just {"data": ...} for normal results (silence = success).
@@ -405,7 +405,7 @@ class EnhancedQueryResult:
             if self.next_steps:
                 metadata_dict["next_steps"] = self.next_steps
             result["metadata"] = metadata_dict
-            return cast(dict[str, JsonValue], result)
+            return cast(JsonObject, result)
 
         # Build metadata dict (may remain empty for normal results)
         secondary_dict: dict[str, object] = {}
@@ -417,7 +417,7 @@ class EnhancedQueryResult:
         if secondary_dict:
             result["metadata"] = secondary_dict
 
-        return cast(dict[str, JsonValue], result)
+        return cast(JsonObject, result)
 
     @staticmethod
     def create_normal(

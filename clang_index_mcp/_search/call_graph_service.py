@@ -10,13 +10,13 @@ from typing import Protocol, cast
 
 from .._core import diagnostics
 from .._persistence.cache_manager import CacheManager
-from .._search.call_graph import CallGraphAnalyzer, CallSite, CallSiteBackend
+from .._search.call_graph import CallGraphAnalyzer, CallSite
 from .._search.dependency_graph import DependencyGraphBuilder
-from .._symbols.model import SymbolInfo, build_location_objects, omit_empty
+from .._symbols.model import CallSiteDict, SymbolInfo, build_location_objects, omit_empty
 from .._symbols.ports.parser import CallSiteRecord
 from .._symbols.usr_decoder import usr_to_display_name
 
-from .._core.type_aliases import JsonValue
+from .._core.type_aliases import JsonObject
 
 
 class SymbolLookup(Protocol):
@@ -28,7 +28,7 @@ class SymbolLookup(Protocol):
 
     def get_symbol_by_usr(self, usr: str) -> SymbolInfo | None: ...
 
-    def resolve_symbol_info(self, usr: str) -> dict[str, JsonValue] | None: ...
+    def resolve_symbol_info(self, usr: str) -> JsonObject | None: ...
 
 
 class FunctionSearch(Protocol):
@@ -44,7 +44,7 @@ class FunctionSearch(Protocol):
         max_results: int | None = None,
         signature_pattern: str | None = None,
         include_attributes: bool = False,
-    ) -> list[dict[str, JsonValue]] | tuple[list[dict[str, JsonValue]], int]: ...
+    ) -> list[JsonObject] | tuple[list[JsonObject], int]: ...
 
 
 class CallGraphService:
@@ -85,9 +85,7 @@ class CallGraphService:
 
     def setup_cache_backend(self) -> None:
         """Wire the call graph analyzer to the SQLite cache backend."""
-        self.call_graph_analyzer.cache_backend = cast(
-            CallSiteBackend, cast(object, self.cache_manager.backend)
-        )
+        self.call_graph_analyzer.cache_backend = self.cache_manager.backend
 
     # ------------------------------------------------------------------
     # Call site streaming (used during indexing)
@@ -103,7 +101,7 @@ class CallGraphService:
 
         self.call_graph_analyzer.process_call_buffer(calls_buffer)
 
-    def stream_call_sites(self, file_path: str, call_sites: list[dict[str, object]]) -> None:
+    def stream_call_sites(self, file_path: str, call_sites: list[CallSiteDict]) -> None:
         """Stream call sites to SQLite and update in-memory call graph."""
         diagnostics.debug(f"Streaming {len(call_sites)} call sites from {file_path} to SQLite")
         cache_manager = self.cache_manager
@@ -113,11 +111,11 @@ class CallGraphService:
 
         for cs_dict in call_sites:
             self.call_graph_analyzer.add_call(
-                cast(str, cs_dict["caller_usr"]),
-                cast(str, cs_dict["callee_usr"]),
-                cast(str, cs_dict["file"]),
-                cast(int, cs_dict["line"]),
-                cast(int | None, cs_dict.get("column")),
+                cs_dict["caller_usr"],
+                cs_dict["callee_usr"],
+                cs_dict["file"],
+                cs_dict["line"],
+                cs_dict.get("column"),
                 store_call_site=False,
             )
 
@@ -131,7 +129,7 @@ class CallGraphService:
         class_name: str = "",
         include_call_sites: bool = True,
         project_only: bool = True,
-    ) -> dict[str, JsonValue]:
+    ) -> JsonObject:
         """
         Find all functions that call the specified function.
 
@@ -148,11 +146,11 @@ class CallGraphService:
                 - callers: List of caller function info (backward compatible)
                 - call_sites: List of call site locations (Phase 3, if include_call_sites=True)
         """
-        callers_list: list[dict[str, JsonValue]] = []
-        call_sites_list: list[dict[str, JsonValue]] = []
+        callers_list: list[JsonObject] = []
+        call_sites_list: list[JsonObject] = []
 
         target_functions = cast(
-            list[dict[str, JsonValue]],
+            list[JsonObject],
             self.query_engine.search_functions(
                 function_name, project_only=False, class_name=class_name
             ),
@@ -188,11 +186,11 @@ class CallGraphService:
             result["call_sites"] = call_sites_list
             result["total_call_sites"] = len(call_sites_list)
 
-        return cast(dict[str, JsonValue], result)
+        return cast(JsonObject, result)
 
     def find_callees(
         self, function_name: str, class_name: str = "", project_only: bool = True
-    ) -> dict[str, JsonValue]:
+    ) -> JsonObject:
         """
         Find all functions called by the specified function.
 
@@ -207,10 +205,10 @@ class CallGraphService:
                 - function: The source function name
                 - callees: List of callee function info
         """
-        callees_list: list[dict[str, JsonValue]] = []
+        callees_list: list[JsonObject] = []
 
         target_functions = cast(
-            list[dict[str, JsonValue]],
+            list[JsonObject],
             self.query_engine.search_functions(
                 function_name, project_only=False, class_name=class_name
             ),
@@ -235,11 +233,9 @@ class CallGraphService:
             "_has_any_in_graph": total_raw_callees > 0,
             "_target_qualified_name": target_qualified_name,
         }
-        return cast(dict[str, JsonValue], payload)
+        return cast(JsonObject, payload)
 
-    def get_call_sites(
-        self, function_name: str, class_name: str = ""
-    ) -> list[dict[str, JsonValue]]:
+    def get_call_sites(self, function_name: str, class_name: str = "") -> list[JsonObject]:
         """
         Get all call sites FROM a specific function with line-level precision (Phase 3).
 
@@ -250,10 +246,10 @@ class CallGraphService:
         Returns:
             List of call site dictionaries with exact file:line:column locations
         """
-        call_sites_list: list[dict[str, JsonValue]] = []
+        call_sites_list: list[JsonObject] = []
 
         source_functions = cast(
-            list[dict[str, JsonValue]],
+            list[JsonObject],
             self.query_engine.search_functions(
                 function_name, project_only=False, class_name=class_name
             ),
@@ -283,8 +279,8 @@ class CallGraphService:
         if not from_funcs or not to_funcs:
             return []
 
-        from_usrs = self._collect_target_usrs(cast(list[dict[str, JsonValue]], from_funcs))
-        to_usrs = self._collect_target_usrs(cast(list[dict[str, JsonValue]], to_funcs))
+        from_usrs = self._collect_target_usrs(cast(list[JsonObject], from_funcs))
+        to_usrs = self._collect_target_usrs(cast(list[JsonObject], to_funcs))
 
         return self._find_paths_bfs(from_usrs, to_usrs, max_depth)
 
@@ -292,7 +288,7 @@ class CallGraphService:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _collect_target_usrs(self, target_functions: list[dict[str, JsonValue]]) -> set[str]:
+    def _collect_target_usrs(self, target_functions: list[JsonObject]) -> set[str]:
         """Collect USRs for target functions by matching file/line metadata."""
         target_usrs: set[str] = set()
         for func in target_functions:
@@ -309,7 +305,7 @@ class CallGraphService:
                     target_usrs.add(symbol.usr)
         return target_usrs
 
-    def _add_known_symbol(self, usr: str, out_list: list[dict[str, JsonValue]]) -> bool:
+    def _add_known_symbol(self, usr: str, out_list: list[JsonObject]) -> bool:
         """Append the project-index entry for usr if known. Returns True if added."""
         info = self.symbol_store.get_symbol_by_usr(usr)
         if info is None:
@@ -322,10 +318,10 @@ class CallGraphService:
             "is_project": info.is_project,
             **build_location_objects(info),
         }
-        out_list.append(cast(dict[str, JsonValue], cast(object, omit_empty(entry))))
+        out_list.append(cast(JsonObject, cast(object, omit_empty(entry))))
         return True
 
-    def _add_external_symbol(self, usr: str, out_list: list[dict[str, JsonValue]]) -> None:
+    def _add_external_symbol(self, usr: str, out_list: list[JsonObject]) -> None:
         """Append a fallback entry for a usr that has no project-index metadata."""
         rich = self.symbol_store.resolve_symbol_info(usr)
         if rich is not None:
@@ -339,7 +335,7 @@ class CallGraphService:
             )
 
     def _add_caller(
-        self, caller_usr: str, callers_list: list[dict[str, JsonValue]], project_only: bool
+        self, caller_usr: str, callers_list: list[JsonObject], project_only: bool
     ) -> None:
         """Add a single caller to the callers list, respecting project_only filter."""
         if self._add_known_symbol(caller_usr, callers_list):
@@ -348,7 +344,7 @@ class CallGraphService:
             self._add_external_symbol(caller_usr, callers_list)
 
     def _add_call_site(
-        self, call_site: CallSite, call_sites_list: list[dict[str, JsonValue]], project_only: bool
+        self, call_site: CallSite, call_sites_list: list[JsonObject], project_only: bool
     ) -> None:
         """Add a single call site to the call sites list, respecting project_only filter."""
         caller_info = self.symbol_store.get_symbol_by_usr(call_site.caller_usr)
@@ -373,11 +369,11 @@ class CallGraphService:
                 }
             )
 
-    def _build_call_site_entry(self, call_site: CallSite) -> dict[str, JsonValue]:
+    def _build_call_site_entry(self, call_site: CallSite) -> JsonObject:
         """Build a call site entry for a callee that exists in the project index."""
         target_info = self.symbol_store.get_symbol_by_usr(call_site.callee_usr)
         assert target_info is not None
-        entry: dict[str, JsonValue] = {
+        entry: JsonObject = {
             "target": target_info.name,
             "target_signature": target_info.signature,
             "target_file": target_info.file,
@@ -391,7 +387,7 @@ class CallGraphService:
         return entry
 
     def _add_external_call_site(
-        self, call_site: CallSite, call_sites_list: list[dict[str, JsonValue]]
+        self, call_site: CallSite, call_sites_list: list[JsonObject]
     ) -> None:
         """Add an external call site if it is template-mediated."""
         if not (call_site.display_name and call_site.template_project_types):
@@ -415,7 +411,7 @@ class CallGraphService:
     def _add_callee(
         self,
         callee_usr: str,
-        callees_list: list[dict[str, JsonValue]],
+        callees_list: list[JsonObject],
         project_only: bool,
         target_usrs: set[str],
     ) -> None:
@@ -469,7 +465,7 @@ class CallGraphService:
 
     def _get_template_mediated_info(
         self, target_usrs: set[str], callee_usr: str
-    ) -> dict[str, JsonValue] | None:
+    ) -> JsonObject | None:
         """Check if a callee has template-mediated project type relevance.
 
         When an external template function (e.g. std::make_shared) is called with a

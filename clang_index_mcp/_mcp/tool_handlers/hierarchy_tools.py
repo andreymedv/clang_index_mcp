@@ -1,39 +1,27 @@
 """Class hierarchy MCP tool handlers."""
 
 import asyncio
-from typing import Protocol, TypeVar, overload
+from typing import cast
 
 from mcp.types import TextContent
 
+from ..._core.type_aliases import JsonObject
 from ..._search.hierarchy_format import convert_hierarchy_format, format_hierarchy_error
 from ..context import ctx
 from .resilience import guard_tool_handler
 
-_T = TypeVar("_T")
-
-
-class HierarchyArguments(Protocol):
-    """Tool arguments accessed by the class hierarchy handler."""
-
-    def __getitem__(self, key: str, /) -> str: ...
-
-    @overload
-    def get(self, key: str, /) -> object: ...
-    @overload
-    def get(self, key: str, default: _T, /) -> _T: ...
-
 
 @guard_tool_handler("get_class_hierarchy")
-async def _handle_get_class_hierarchy(arguments: HierarchyArguments) -> list[TextContent]:
+async def _handle_get_class_hierarchy(arguments: JsonObject) -> list[TextContent]:
     analyzer = ctx.analyzer
     assert analyzer is not None
     loop = asyncio.get_event_loop()
     class_name = str(arguments["class_name"])
-    max_nodes = arguments.get("max_nodes", 200)
-    max_depth = arguments.get("max_depth", None)
-    direction = arguments.get("direction", "both")
-    output_format = arguments.get("output_format", "json")
-    edge_scope = arguments.get("edge_scope", "path")
+    max_nodes = cast(int | None, arguments.get("max_nodes", 200))
+    max_depth = cast(int | None, arguments.get("max_depth", None))
+    direction = str(arguments.get("direction", "both"))
+    output_format = str(arguments.get("output_format", "json"))
+    edge_scope = str(arguments.get("edge_scope", "path"))
     # Run synchronous method in executor to avoid blocking event loop
     hierarchy = await loop.run_in_executor(
         None,
